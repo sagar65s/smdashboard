@@ -110,12 +110,12 @@ async function startStudio(afterLogin = false) {
     const result = params.get("result");
     note(
       data.notice ||
-        {
-          connected: "Accounts connected",
-          cancelled: "Login cancelled",
-          chooseOne: "Choose one channel during consent",
-        }[result] ||
-        "Connection failed.",
+      {
+        connected: "Accounts connected",
+        cancelled: "Login cancelled",
+        chooseOne: "Choose one channel during consent",
+      }[result] ||
+      "Connection failed.",
       result === "connected" ? "success" : "error",
     );
   }
@@ -146,7 +146,7 @@ function showAuth(next) {
   $("showPass").hidden = next === "verify";
   $("authHint").textContent = next === "login" ? "Sign in with your email and password." :
     next === "verify" ? "Enter the latest six-digit code. Check Spam if it’s missing." :
-    "We’ll email you a code to verify your new account.";
+      "We’ll email you a code to verify your new account.";
   $("password").minLength = next === "login" ? 1 : 10;
   $("password").placeholder = next === "login" ? "Enter your password" : "At least 10 characters";
   $("password").disabled = next === "verify";
@@ -221,23 +221,13 @@ async function submitAuth(action) {
     showAuth("verify");
     note(
       "Check " +
-        body.email +
-        " for a six-digit code. It expires in 10 minutes.",
+      body.email +
+      " for a six-digit code. It expires in 10 minutes.",
     );
     clearInterval(resendTimer);
-    let seconds = 60;
-    $("resend").textContent = "Resend in 60s";
-    resendTimer = setInterval(() => {
-      seconds--;
-      $("resend").textContent = seconds
-        ? "Resend in " + seconds + "s"
-        : "Resend code";
-      if (!seconds) {
-        clearInterval(resendTimer);
-        resendTimer = null;
-        $("resend").disabled = false;
-      }
-    }, 1000);
+    resendTimer = null;
+    $("resend").textContent = "Resend code";
+    $("resend").disabled = false;
   } finally {
     $("auth").removeAttribute("aria-busy");
     if (from === mode) $("go").textContent = previous;

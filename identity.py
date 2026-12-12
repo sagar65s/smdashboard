@@ -47,7 +47,7 @@ def issue(email, password):
         c.execute("begin immediate")
         c.execute("delete from email_codes where created<=?", (now - 600,))
         c.execute("delete from email_sends where sent<=?", (now - 3600,))
-        count, last = c.execute(
+         count, last = c.execute(
             "select count(*),max(sent) from email_sends where email=?", (email,)
         ).fetchone()
         if count >= 5 or (last and now - last < 60):
