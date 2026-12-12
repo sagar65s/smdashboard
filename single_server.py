@@ -1,4 +1,4 @@
-"""One worker group per SQLite store, including across ports."""
+"""One local worker group per media cache, including across ports."""
 
 import os
 from contextlib import contextmanager

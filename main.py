@@ -1,10 +1,12 @@
 import asyncio, logging, sqlite3
+from google.api_core.exceptions import GoogleAPICallError
 from single_server import exclusive_worker
 import base64
 import hashlib
 import hmac
 import os
-from identity import authenticate
+from identity import authenticate, sign_in
+from storage import ensure_media, save_media, StorageError
 import io
 import json
 import math
@@ -21,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
 from providers import SocialProviders, ProviderError
-from publish import metrics, worker, authorize
+from publish import metrics, worker, authorize, wake_queue
 from settings import ROOT, cfg, db, folder, origin, seal, vault
 
 
@@ -37,6 +39,9 @@ async def life(app):
                 await task
 
 
+# Bot tokens and OAuth credentials can occur in provider request URLs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 app = FastAPI(lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=ROOT / "static"))
 
@@ -79,8 +84,10 @@ async def security(req: Request, call_next):
     except Exception as exc:
         trace = secrets.token_hex(5)
         logging.error("Request %s: %s", trace, type(exc).__name__)
-        if isinstance(exc, sqlite3.Error):
-            msg = "Database busy or unavailable. Check disk and server."
+        if isinstance(exc, (StorageError, GoogleAPICallError, sqlite3.Error)):
+            msg = (
+                "Database unavailable. Check storage limits and connection, then retry."
+            )
         elif isinstance(exc, OSError):
             msg = "Cannot read or write media. Check disk and permissions."
         else:
@@ -124,6 +131,12 @@ def workspace(r, wid=None):
     account = owner(r)
     if wid is None:
         wid = r.query_params.get("workspace")
+    require(
+        str(wid).isascii() and str(wid).isdigit() and len(str(wid)) <= 18,
+        "Choose one of your workspaces first.",
+        403,
+    )
+    wid = int(wid)
     with db() as c:
         row = c.execute(
             "select id,name from workspaces where id=? and owner=?",
@@ -166,11 +179,12 @@ async def create_space(r: Request):
     )
     with db() as c:
         result = c.execute(
-            "insert or ignore into workspaces(owner,name) values(?,?)",
+            "insert into workspaces(owner,name) values(?,?) on conflict do nothing returning id",
             (account["id"], name.strip()),
         )
-        require(result.rowcount, "You already have a workspace with that name.")
-        return {"id": result.lastrowid}
+        row = result.fetchone()
+        require(row, "You already have a workspace with that name.")
+        return {"id": row[0]}
 
 
 attempts = defaultdict(list)
@@ -200,10 +214,11 @@ async def auth(action: str, r: Request):
     require(action in ("send-code", "verify", "login"), "Use email sign-in.", 403)
     require(int(r.headers["content-length"]) < 4096, "Invalid login request")
     now = time.time()
-    ip = r.client.host if r.client else "unknown"
-    attempts[ip] = [t for t in attempts[ip] if now - t < 60]
-    require(len(attempts[ip]) < 30, "Too many attempts. Wait a minute.", 429)
-    attempts[ip].append(now)
+    if action != "send-code":
+        ip = r.client.host if r.client else "unknown"
+        attempts[ip] = [t for t in attempts[ip] if now - t < 60]
+        require(len(attempts[ip]) < 30, "Too many attempts. Wait a minute.", 429)
+        attempts[ip].append(now)
     body = await json_object(r)
     legacy = None
     if action in ("send-code", "verify") and isinstance(body.get("email"), str):
@@ -230,13 +245,15 @@ async def auth(action: str, r: Request):
     require(isinstance(firebase_uid, str) and firebase_uid, "Invalid identity.", 403)
     token = secrets.token_urlsafe(32)
     with db() as c:
-        c.execute("begin immediate")
+        c.serialize()
         row = c.execute("select * from users where email=?", (email,)).fetchone()
         if row:
             require(not row["blocked"], "Account disabled.", 403)
             if row["firebase_uid"] is None:
                 require(
-                    action == "verify" and legacy and legacy["id"] == row["id"]
+                    action == "verify"
+                    and legacy
+                    and legacy["id"] == row["id"]
                     and legacy["password"] == row["password"],
                     "This older account needs a one-time upgrade. Use Create an account with your existing password.",
                     409,
@@ -261,9 +278,9 @@ async def auth(action: str, r: Request):
                 409,
             )
             uid = c.execute(
-                "insert into users(email,password,firebase_uid) values(?,'',?)",
+                "insert into users(email,password,firebase_uid) values(?,'',?) returning id",
                 (email, firebase_uid),
-            ).lastrowid
+            ).fetchone()[0]
         c.execute("delete from sessions where expires<? or sid=?", (now, sid(r)))
         c.execute(
             "insert into sessions values(?,?,?)", (digest(token), uid, now + 28800)
@@ -301,11 +318,15 @@ def state(r: Request):
                 "select * from posts where uid=? order by id desc", (uid,)
             )
         ]
-        for p in posts:
-            p["jobs"] = [
-                dict(x)
-                for x in c.execute("select * from jobs where post=?", (p["id"],))
-            ]
+        by_id = {post["id"]: post for post in posts}
+        for post in posts:
+            post["jobs"] = []
+        for job_row in c.execute(
+            "select j.* from jobs j join posts p on j.post=p.id where p.uid=? order by j.id",
+            (uid,),
+        ):
+            if job_row["post"] in by_id:
+                by_id[job_row["post"]]["jobs"].append(dict(job_row))
         users = (
             [dict(x) for x in c.execute("select id,email,blocked,admin from users")]
             if u["admin"]
@@ -331,7 +352,7 @@ def state(r: Request):
 
 
 @app.post("/block/{uid}")
-def block(uid: int, r: Request):
+async def block(uid: int, r: Request):
     require(owner(r)["admin"], "Admin only", 403)
     with db() as c:
         require(
@@ -340,6 +361,7 @@ def block(uid: int, r: Request):
             ).rowcount
         )
         c.execute("delete from sessions where uid=?", (uid,))
+    wake_queue()
     return {}
 
 
@@ -358,11 +380,56 @@ def add(c, uid, p, remote, name, token):
     )
 
 
+@app.post("/connect/telegram")
+async def connect_channel(r: Request):
+    from channels import telegram_channel
+
+    uid = workspace(r)["id"]
+    require(
+        int(r.headers.get("content-length", "0")) < 2048, "Invalid channel settings."
+    )
+    body = await json_object(r)
+    key = str(body.get("token", "")).strip()
+    channel = str(body.get("channel", "")).strip()
+    require(
+        re.fullmatch(r"[0-9]{5,16}:[a-zA-Z0-9_-]{25,100}", key),
+        "Enter the complete bot token from BotFather.",
+    )
+    require(
+        re.fullmatch(r"@[a-zA-Z][a-zA-Z0-9_]{3,31}|-100[0-9]{5,17}", channel),
+        "Use @channelname or a numeric -100… channel ID.",
+    )
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            info = await telegram_channel(client, key, channel)
+    except ProviderError as exc:
+        raise HTTPException(400, str(exc))
+    with db() as c:
+        require(
+            c.execute(
+                "select 1 from workspaces w join sessions s on s.uid=w.owner join users u on u.id=w.owner where w.id=? and s.sid=? and s.expires>? and u.blocked=0",
+                (uid, sid(r), time.time()),
+            ).fetchone(),
+            "Session expired.",
+            403,
+        )
+        add(
+            c,
+            uid,
+            "telegram",
+            info["id"],
+            info["name"],
+            {"access_token": key, "channel": info["id"], "expires_at": None},
+        )
+    return {"message": "Channel connected."}
+
+
 @app.post("/connect/{p}")
 def connect(p: str, r: Request):
     wid = workspace(r)["id"]
     require(p in cfg.credentials)
     with db() as c:
+        c.serialize()
         require(cfg.ready(p), " ".join(cfg.issues(p)))
         nonce = secrets.token_urlsafe(28)
         v = secrets.token_urlsafe(48)
@@ -376,6 +443,8 @@ def connect(p: str, r: Request):
 
 
 EMPTY_ACCOUNT_HINTS = {
+    "threads": "No Threads profile returned.",
+    "linkedin": "No LinkedIn member profile returned.",
     "facebook": (
         "No Facebook Pages were returned. Use a Facebook profile with Page access, "
         "select the Page during consent, and check pages_show_list."
@@ -394,7 +463,7 @@ EMPTY_ACCOUNT_HINTS = {
 def connection_notice(r: Request, platform: str, message: str):
     with db() as c:
         c.execute(
-            "insert or replace into notices values(?,?)",
+            "insert into notices values(?,?) on conflict(sid) do update set message=excluded.message",
             (sid(r) + str(r.state.workspace), platform + " · " + message),
         )
 
@@ -450,8 +519,16 @@ async def callback(
                 return back("chooseOne")
             step = "Save connection"
             with db() as c:
-                workspace(r, u["id"])
-                c.execute("begin immediate")
+                c.serialize()
+                require(
+                    c.execute(
+                        """select 1 from workspaces w join sessions s on s.uid=w.owner
+                  join users u on u.id=w.owner where w.id=? and s.sid=? and s.expires>? and u.blocked=0""",
+                        (u["id"], sid(r), time.time()),
+                    ).fetchone(),
+                    "Session expired.",
+                    403,
+                )
                 for a in choices:
                     add(c, u["id"], p, a["id"], a["name"], token)
     except Exception as exc:
@@ -521,7 +598,7 @@ async def check(aid: int, r: Request):
 def disconnect(aid: int, r: Request):
     uid = workspace(r)["id"]
     with db() as c:
-        c.execute("begin immediate")
+        c.serialize()
         require(
             not c.execute(
                 "select 1 from jobs join posts on posts.id=jobs.post where uid=? and account=? and status='sending'",
@@ -609,11 +686,13 @@ def fetch(ticket: str):
 
 @app.get("/preview/{pid}")
 def preview(pid: int, r: Request):
+    uid = workspace(r)["id"]
     with db() as c:
         row = c.execute(
-            "select media from posts where id=? and uid=?", (pid, workspace(r)["id"])
+            "select media from posts where id=? and uid=?", (pid, uid)
         ).fetchone()
     require(row and row[0], "Unavailable", 404)
+    require(ensure_media(row[0]), "Media unavailable.", 404)
     return FileResponse(folder / row[0])
 
 
@@ -677,6 +756,28 @@ async def create(r: Request):
         if not draft:
             for p in platforms:
                 require(cfg.ready(p), " ".join(cfg.issues(p)))
+        if "linkedin" in platforms:
+            require(len(caption) <= 3000, "LinkedIn accepts up to 3,000 characters.")
+        if "threads" in platforms:
+            require(len(caption) <= 500, "Threads accepts up to 500 characters.")
+        if "telegram" in platforms:
+            maximum = 1024 if raw or media else 4096
+            require(
+                len(caption) <= maximum,
+                f"Telegram accepts up to {maximum} characters for this post.",
+            )
+            if video:
+                size = (
+                    len(raw)
+                    if raw
+                    else (folder / media).stat().st_size
+                    if await asyncio.to_thread(ensure_media, media)
+                    else 0
+                )
+                require(
+                    0 < size <= 50000000,
+                    "Telegram needs an available video up to 50 MB.",
+                )
         if "youtube" in platforms:
             require(video, "Attach an MP4 video for YouTube.")
             require(bool(title), "Enter a YouTube video title.")
@@ -707,14 +808,17 @@ async def create(r: Request):
             media = await asyncio.to_thread(store, raw)
         elif media:
             require(
-                (folder / media).is_file(), "Draft file missing. Attach the file again."
+                await asyncio.to_thread(ensure_media, media),
+                "Draft file missing. Attach the file again.",
             )
-        try:
+
+        def persist_post():
             with db() as c:
-                c.execute("begin immediate")
+                c.serialize()
                 require(
                     c.execute(
-                        "insert or ignore into requests values(?,?,null)", (uid, nonce)
+                        "insert into requests values(?,?,null) on conflict do nothing",
+                        (uid, nonce),
                     ).rowcount,
                     "Already submitted. Check Activity.",
                     409,
@@ -729,6 +833,10 @@ async def create(r: Request):
                         }
                     )
                 )
+                if raw:
+                    save_media(c, media)
+                if old and old != media:
+                    c.execute("delete from studio_media where name=?", (old,))
                 if edit:
                     require(
                         c.execute(
@@ -738,7 +846,7 @@ async def create(r: Request):
                     )
                     c.execute("delete from jobs where post=?", (edit,))
                 pid = c.execute(
-                    "insert into posts(uid,title,caption,media,privacy,due,draft,created,kids) values(?,?,?,?,?,?,?,?,?)",
+                    "insert into posts(uid,title,caption,media,privacy,due,draft,created,kids) values(?,?,?,?,?,?,?,?,?) returning id",
                     (
                         uid,
                         title,
@@ -750,7 +858,7 @@ async def create(r: Request):
                         time.time(),
                         int(kids == "yes"),
                     ),
-                ).lastrowid
+                ).fetchone()[0]
                 c.execute(
                     "update requests set post=? where uid=? and nonce=?",
                     (pid, uid, nonce),
@@ -766,12 +874,17 @@ async def create(r: Request):
                             "draft" if draft else "queued",
                         ),
                     )
+            return pid
+
+        try:
+            pid = await asyncio.to_thread(persist_post)
         except Exception:
             if raw:
                 (folder / media).unlink(missing_ok=True)
             raise
         if old and old != media:
             (folder / old).unlink(missing_ok=True)
+    wake_queue()
     return {"id": pid}
 
 
@@ -779,7 +892,7 @@ async def create(r: Request):
 async def job(jid: int, action: str, r: Request):
     uid = workspace(r)["id"]
     with db() as c:
-        c.execute("begin immediate")
+        c.serialize()
         j = c.execute(
             "select jobs.* from jobs join posts on posts.id=jobs.post where jobs.id=? and uid=?",
             (jid, uid),
@@ -797,8 +910,13 @@ async def job(jid: int, action: str, r: Request):
         ):
             require(cfg.ready(a["platform"]), "Check the account setup first.")
             c.execute("update jobs set status='queued',error='' where id=?", (jid,))
+            wake_queue()
             return {}
         require(action == "stats" and j["status"] == "submitted")
+        require(
+            a["platform"] in ("facebook", "instagram", "youtube"),
+            "Metrics are unavailable for this connection.",
+        )
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             data = await metrics(SocialProviders(cfg, client), a, j["remote"])
@@ -817,7 +935,7 @@ async def job(jid: int, action: str, r: Request):
 def delete(pid: int, r: Request):
     uid = workspace(r)["id"]
     with db() as c:
-        c.execute("begin immediate")
+        c.serialize()
         row = c.execute(
             "select media from posts where id=? and uid=?", (pid, uid)
         ).fetchone()
@@ -831,6 +949,78 @@ def delete(pid: int, r: Request):
         )
         c.execute("delete from jobs where post=?", (pid,))
         c.execute("delete from posts where id=?", (pid,))
+        if row[0]:
+            c.execute("delete from studio_media where name=?", (row[0],))
     if row[0]:
         (folder / row[0]).unlink(missing_ok=True)
     return {}
+
+
+@app.post("/workspaces/{wid}/delete")
+async def remove_workspace(wid: int, r: Request):
+    require(int(r.headers["content-length"]) < 4096, "Invalid deletion request.")
+    account = owner(r)
+    space = workspace(r, wid)
+    body = await json_object(r)
+    password = body.get("password")
+    require(body.get("name") == space["name"], "Type the exact workspace name.", 400)
+    require(
+        isinstance(password, str) and 0 < len(password) <= 128,
+        "Enter your current password.",
+    )
+    with db() as c:
+        c.serialize()
+        c.execute("delete from deletion_attempts where stamp<?", (time.time() - 900,))
+        require(
+            c.execute(
+                "select count(*) from deletion_attempts where owner=?", (account["id"],)
+            ).fetchone()[0]
+            < 5,
+            "Too many attempts. Wait up to 15 minutes.",
+            429,
+        )
+        c.execute(
+            "insert into deletion_attempts values(?,?)", (account["id"], time.time())
+        )
+    firebase_uid = await asyncio.to_thread(sign_in, account["email"], password)
+    files = []
+    with db() as c:
+        c.serialize()
+        # Check the exact owner, active session and name again after the network call.
+        row = c.execute(
+            """select w.id from workspaces w join users u on w.owner=u.id
+            join sessions s on s.uid=u.id where w.id=? and w.name=? and u.id=?
+            and u.firebase_uid=? and u.blocked=0 and s.sid=? and s.expires>?""",
+            (wid, body["name"], account["id"], firebase_uid, sid(r), time.time()),
+        ).fetchone()
+        require(row, "Workspace or session unavailable.", 403)
+        require(
+            not c.execute(
+                """select 1 from jobs j join posts p on p.id=j.post
+            where p.uid=? and j.status='sending'""",
+                (wid,),
+            ).fetchone(),
+            "A post is being delivered. Wait for it to finish, then try again.",
+            409,
+        )
+        files = [
+            x[0]
+            for x in c.execute(
+                "select media from posts where uid=? and media<>''", (wid,)
+            )
+        ]
+        c.execute(
+            "delete from studio_media where name in (select media from posts where uid=?)",
+            (wid,),
+        )
+        c.execute("delete from notices where substr(sid,65)=?", (str(wid),))
+        c.execute("delete from workspaces where id=? and owner=?", (wid, account["id"]))
+        c.execute("delete from deletion_attempts where owner=?", (account["id"],))
+    for name in files:
+        try:
+            if re.fullmatch(r"[a-f0-9]{44}\.(jpg|mp4)", name):
+                (folder / name).unlink(missing_ok=True)
+        except OSError:
+            logging.warning("Temporary media cleanup failed")
+    wake_queue()
+    return {"deleted": True}

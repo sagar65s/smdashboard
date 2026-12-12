@@ -1,11 +1,10 @@
 import json
-import os, secrets, re, ipaddress
-import sqlite3
-from contextlib import contextmanager
+import os, re, ipaddress
+
+
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
@@ -28,8 +27,8 @@ def public_address():
 
 
 origin = (
-    get("PUBLIC_BASE_URL") or get("RENDER_EXTERNAL_URL") or ""
-).strip().rstrip("/")
+    (get("PUBLIC_BASE_URL") or get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+)
 url = urlsplit(origin)
 if (
     not url.hostname
@@ -39,17 +38,10 @@ if (
     or "@" in url.netloc
     or not public_address()
 ):
-    raise RuntimeError("Set PUBLIC_BASE_URL to the public Render HTTPS URL without a path.")
-folder = Path(get("CRUX_DATA") or ROOT / "data") / "live"
-folder.mkdir(parents=True, exist_ok=True)
-key = folder / "vault.key"
-if not key.exists():
-    if (folder / "app.db").exists():
-        raise RuntimeError("Restore missing vault.key")
-    with key.open("xb") as f:
-        f.write(Fernet.generate_key())
-    key.chmod(0o600)
-vault = Fernet(key.read_bytes())
+    raise RuntimeError(
+        "Set PUBLIC_BASE_URL to the public Render HTTPS URL without a path."
+    )
+from storage import db as db, folder as folder, key as key, vault
 
 
 def seal(obj):
@@ -73,10 +65,17 @@ class Settings:
         get("INSTAGRAM_META_APP_SECRET"),
     )
 
+    credentials["linkedin"] = (get("LINKEDIN_CLIENT_ID"), get("LINKEDIN_CLIENT_SECRET"))
+    credentials["threads"] = (get("THREADS_CLIENT_ID"), get("THREADS_CLIENT_SECRET"))
+    credentials["telegram"] = (None, None)
+    linkedin_version = get("LINKEDIN_VERSION", "202609")
+
     def oauth_credentials(self, p):
         return self.credentials[p]
 
     def callback(self, p):
+        if p == "telegram":
+            return "Use a dedicated channel bot. No redirect URL needed."
         return origin + "/api/social/" + p + "/callback"
 
     def issues(self, p):
@@ -85,19 +84,36 @@ class Settings:
             problems.append(
                 "Remove DEMO_MODE=true from the old .env. Simulated publishing was removed."
             )
+        if p == "telegram":
+            return problems
+        if p in ("linkedin", "threads"):
+            cid, secret = self.credentials[p]
+            if not cid or not re.fullmatch(
+                r"[a-zA-Z0-9_-]+" if p == "linkedin" else r"[0-9]+", cid
+            ):
+                problems.append("Check " + p.upper() + "_CLIENT_ID")
+            if not secret or secret.startswith(("your_", "<")):
+                problems.append("Check " + p.upper() + "_CLIENT_SECRET")
+            if p == "linkedin" and not re.fullmatch(
+                r"20[0-9]{2}(0[1-9]|1[0-2])", self.linkedin_version
+            ):
+                problems.append("Check LINKEDIN_VERSION")
+            return problems
         prefix = "INSTAGRAM_META_APP" if p == "instagram" else p.upper() + "_CLIENT"
-        key, secret = self.credentials[p]
+        client_id, secret = self.credentials[p]
         if (
-            not key
-            or (p != "youtube" and not key.isdigit())
-            or (p == "youtube" and not key.endswith(".apps.googleusercontent.com"))
+            not client_id
+            or (p != "youtube" and not client_id.isdigit())
+            or (
+                p == "youtube" and not client_id.endswith(".apps.googleusercontent.com")
+            )
         ):
             problems.append("Check " + prefix + "_ID")
         if not secret or secret.startswith(("your_", "<")):
             problems.append("Check " + prefix + "_SECRET")
         if p != "youtube":
             conf = getattr(self, p + "_config") or ""
-            if not conf.isdigit() or conf == key:
+            if not conf.isdigit() or conf == client_id:
                 problems.append(
                     "Check " + p.upper() + "_CONFIG_ID (different from App ID)"
                 )
@@ -110,58 +126,3 @@ class Settings:
 
 
 cfg = Settings()
-
-
-@contextmanager
-def db():
-    con = sqlite3.connect(folder / "app.db", timeout=15)
-    con.row_factory = sqlite3.Row
-    try:
-        with con:
-            yield con
-    finally:
-        con.close()
-
-
-with db() as c:
-    c.executescript("""
-    pragma journal_mode=WAL;
-    create table if not exists requests(uid integer, nonce text,post integer,primary key(uid,nonce));
-    create table if not exists notices(sid text primary key, message text);
-
-    create table if not exists users(id integer primary key,email text unique,password text,admin integer default 0,blocked integer default 0);
-    create table if not exists sessions(sid text primary key,uid integer,expires real);
-    create table if not exists oauth(state text primary key,sid text,platform text,verifier text,expires real);
-    create table if not exists accounts(id integer primary key autoincrement,uid integer,platform text,remote text,name text,token blob,unique(uid,platform,remote));
-    create table if not exists posts(id integer primary key autoincrement,uid integer,title text,caption text,media text,privacy text,due real,draft integer,created real,kids integer);
-    create table if not exists jobs(id integer primary key autoincrement,post integer,account integer,platform text,name text,status text,error text default '',remote text,metrics text default '{}',unique(post,account));
-    create index if not exists job_status on jobs(status);
-    create index if not exists owner on posts(uid,id);
-    """)
-
-# Existing uid columns on accounts, posts and requests now refer to workspaces.
-# Give each legacy owner one workspace with the same ID before creating new IDs.
-with db() as c:
-    c.execute("begin immediate")
-    if not c.execute("select 1 from sqlite_master where name='workspaces'").fetchone():
-        c.execute("""create table workspaces(
-            id integer primary key autoincrement, owner integer not null,
-            name text not null collate nocase, unique(owner,name))""")
-        c.execute("insert into workspaces select id,id,'My workspace' from users")
-        c.execute("alter table users add column firebase_uid text")
-        c.execute("create unique index firebase_identity on users(firebase_uid)")
-        c.execute("alter table oauth add column workspace integer")
-        for table in ("oauth", "notices", "sessions"):
-            c.execute(f"delete from {table}")
-    c.execute(
-        "create table if not exists used_logins(hash text primary key, expires real)"
-    )
-
-with db() as c:
-    c.execute("begin immediate")
-    if not c.execute("select 1 from sqlite_master where name='email_codes'").fetchone():
-        c.execute("""create table email_codes(email text primary key, challenge text unique,
-            signature blob, created real, remaining integer)""")
-        c.execute("create table email_sends(email text, sent real)")
-        c.execute("delete from sessions")
-        c.execute("delete from oauth")

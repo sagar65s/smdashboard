@@ -8,6 +8,7 @@ import httpx
 from media_prep import instagram_delivery_copy
 from providers import ProviderError, SocialProviders, failure
 from settings import cfg, db, folder, origin, seal, unseal, vault
+from storage import ensure_media
 
 
 async def authorize(api, a):
@@ -44,13 +45,21 @@ async def authorize(api, a):
             raise ProviderError(True)
         token = {"access_token": selected["page"]}
     return {"Authorization": "Bearer " + token["access_token"]}, (
-        {} if p == "youtube" else {"appsecret_proof": api.app_secret_proof(p, token)}
+        {}
+        if p not in ("facebook", "instagram")
+        else {"appsecret_proof": api.app_secret_proof(p, token)}
     )
 
 
 async def send(api, a, j):
     p = a["platform"]
     headers, proof = await authorize(api, a)
+    if p in ("telegram", "linkedin", "threads"):
+        from channels import deliver
+
+        return await deliver(
+            api, a, j, headers, folder / j["media"] if j["media"] else None
+        )
     base = api.facebook + "/" + a["remote"]
     path = folder / j["media"]
     video = path.suffix == ".mp4"
@@ -134,7 +143,9 @@ async def send(api, a, j):
                 )
     else:
         async with instagram_delivery_copy(path) as delivery:
-            result = await publish_instagram(api, base, headers, proof, delivery, j["caption"])
+            result = await publish_instagram(
+                api, base, headers, proof, delivery, j["caption"]
+            )
     remote = result.get("post_id") or result.get("id")
     if not remote:
         raise ProviderError(
@@ -209,6 +220,7 @@ async def publish_instagram(api, base, headers, proof, path, caption):
         data={**proof, "creation_id": cid},
     )
 
+
 async def metrics(api, a, remote):
     headers, proof = await authorize(api, a)
     p = a["platform"]
@@ -245,10 +257,10 @@ async def metrics(api, a, remote):
 
 async def work(platform=None):
     with db() as c:
-        c.execute("begin immediate")
+        c.serialize()
         j = c.execute(
             """select posts.*,jobs.id jid,jobs.account from jobs join posts on posts.id=jobs.post join workspaces on workspaces.id=posts.uid join users on users.id=workspaces.owner
-        where blocked=0 and (? is null or jobs.platform=?) and status='queued' and due<=? order by due,jobs.id limit 1""",
+        where blocked=0 and (cast(? as text) is null or jobs.platform=?) and status='queued' and due<=? order by due,jobs.id limit 1""",
             (platform, platform, time.time()),
         ).fetchone()
         if not j:
@@ -256,11 +268,14 @@ async def work(platform=None):
         a = c.execute(
             "select * from accounts where id=? and uid=?", (j["account"], j["uid"])
         ).fetchone()
-        c.execute("update jobs set status='sending' where id=?", (j["jid"],))
+        c.execute(
+            "update jobs set status='sending',started=? where id=?",
+            (time.time(), j["jid"]),
+        )
     status, error, remote = "failed", "Account unavailable", None
     if a:
         try:
-            if j["media"] and not (folder / j["media"]).is_file():
+            if j["media"] and not await asyncio.to_thread(ensure_media, j["media"]):
                 raise ProviderError(
                     message="Uploaded file is missing. Restore the media or create a new post."
                 )
@@ -287,22 +302,52 @@ async def work(platform=None):
     return True
 
 
-async def worker():
+_signal = None
+
+
+def wake_queue():
+    if _signal is not None:
+        _signal.set()
+
+
+def next_delay(enabled):
     with db() as c:
+        c.serialize()
+        # Do not interrupt a delivery still running on the previous Render instance.
         c.execute(
-            "update jobs set status='verify',error='Interrupted. Check destination before retry.' where status='sending'"
+            "update jobs set status='verify',error='Interrupted. Check destination before retry.' where status='sending' and started<?",
+            (time.time() - 3600,),
         )
-    await asyncio.gather(*(consume(p) for p in cfg.credentials))
+        if not enabled:
+            return 3600
+        marks = ",".join("?" for _ in enabled)
+        due = c.execute(
+            f"""select min(p.due) from jobs j join posts p on j.post=p.id
+            join workspaces w on p.uid=w.id join users u on w.owner=u.id
+            where u.blocked=0 and j.status='queued' and j.platform in ({marks})""",
+            tuple(enabled),
+        ).fetchone()[0]
+        return max(0, due - time.time()) if due is not None else 3600
 
 
-async def consume(platform):
-    while True:
-        try:
-            if not cfg.ready(platform):
-                await asyncio.sleep(5)
-                continue
-            if await work(platform):
-                continue
-        except Exception:
-            print("Queue unavailable. Check database and disk.")
-        await asyncio.sleep(1)
+async def worker():
+    global _signal
+    _signal = asyncio.Event()
+    enabled = [p for p in cfg.credentials if cfg.ready(p)]
+    try:
+        while True:
+            _signal.clear()
+            try:
+                delay = await asyncio.to_thread(next_delay, enabled)
+                if delay <= 0:
+                    await asyncio.gather(*(work(p) for p in enabled))
+                    continue
+            except Exception as exc:
+                logging.warning("Queue unavailable: %s", type(exc).__name__)
+                delay = 30
+            try:
+                await asyncio.wait_for(_signal.wait(), timeout=min(3600, delay))
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        _signal = None

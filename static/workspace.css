@@ -179,3 +179,35 @@ background:var(--surface);box-shadow:var(--shadow);border-radius:0 28px 28px 0;m
   .auth-panel {border-radius:0 0 22px 22px;padding:24px}
   #gate input {font-size:16px}
 }
+
+.workspace-row{display:flex;gap:10px;align-items:center;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:14px;margin:10px 0}
+.space-open{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}
+.space-remove{color:var(--error-text);background:var(--error-bg);border:1px solid transparent}
+#deleteSpace{width:min(460px,94vw);background:var(--surface);border:1px solid var(--border);border-radius:20px;color:var(--text);padding:clamp(16px,4vw,28px);max-height:90dvh}
+#deleteSpace::backdrop{background:#101323aa;backdrop-filter:blur(3px)}
+#deleteTitle{margin:8px 0;font-size:25px}
+#deleteName{font-size:15px;letter-spacing:normal;white-space:pre-wrap}
+#deleteSpace .row{justify-content:flex-end}
+#eraseSpace{color:white;background:#b21f40;border-color:#b21f40}
+#eraseSpace:disabled{cursor:not-allowed}
+
+#boot{display:grid;min-height:96svh;align-content:center;justify-items:center;gap:10px;padding:24px;text-align:center}
+#boot span{display:grid;place-items:center;width:54px;height:54px;border-radius:16px;color:#bafaac;background:#29245c;font-size:34px}
+#boot p{font-size:14px;margin:0}
+#switchStatus{padding:12px;background:var(--soft);border-radius:12px;margin-bottom:15px}
+
+.linkedin {background:#0a66c2}
+.telegram {background:#087bb3}
+.threads {background:#171721;color:white;border:1px solid #7778}
+#cards article {display:flex;align-items:flex-start;flex-direction:column;min-width:0}
+#cards h3 {margin:12px 0 4px}
+#cards details {margin-top:12px;width:100%;overflow-wrap:anywhere}
+.network-description {font-size:.92rem;margin:0 0 16px;flex:1}
+#botDialog {color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:clamp(16px,4vw,28px);width:min(440px,92vw);max-height:90dvh;overflow:auto}
+#botDialog::backdrop {background:#11152c99}
+#botForm {display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#botForm h2,#botForm p {margin:0}
+#botForm label {display:grid;gap:6px}
+#botForm input {width:100%;min-width:0}
+#botError,#caption-count.over-limit {color:#ce4357;font-weight:700}
+#botDialog .row {justify-content:flex-end;padding-bottom:0}

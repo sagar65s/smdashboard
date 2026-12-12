@@ -11,12 +11,15 @@ const networks = {
   facebook: "Facebook Page",
   instagram: "Instagram",
   youtube: "YouTube",
+  linkedin: "LinkedIn",
+  telegram: "Telegram Channel",
+  threads: "Threads",
 };
 const logo = (p) =>
   '<i class="' +
   p +
   '">' +
-  { facebook: "f", instagram: "◎", youtube: "▶" }[p] +
+  { facebook: "f", instagram: "◎", youtube: "▶", linkedin: "in", telegram: "➤", threads: "@" }[p] +
   "</i> ";
 let data,
   workspaceId,
@@ -144,9 +147,9 @@ function askAction(message) {
   });
 }
 
-async function api(path, body) {
+async function api(path, body, scope = workspaceId) {
   const r = await fetch(
-    "/" + path + (workspaceId ? "?workspace=" + workspaceId : ""),
+    "/" + path + (scope ? "?workspace=" + scope : ""),
     body === undefined
       ? {}
       : {
@@ -156,15 +159,17 @@ async function api(path, body) {
         },
   );
   if (r.status === 401) {
-    $("gate").hidden = false;
     $("studio").hidden = true;
     $("logout").hidden = true;
     $("email").textContent = "";
-    if (data) {
+    if (data || workspaceId) {
       data = null;
+      workspaceId = undefined;
       location.replace("/");
       throw Error("Session expired. Please sign in again.");
     }
+    $("gate").hidden = false;
+    $("boot").hidden = true;
     return;
   }
   if (!r.ok) {
@@ -219,6 +224,9 @@ function postContent(accounts) {
   const file = imageEditor.applied?.file || field("file").files[0];
   const saved = field("remove").checked ? "" : prior?.media || "";
   return {
+    linkedin: platforms.has("linkedin"),
+    threads: platforms.has("threads"),
+    telegram: platforms.has("telegram"),
     facebook: platforms.has("facebook"),
     youtube: platforms.has("youtube"),
     instagram: platforms.has("instagram"),
@@ -232,6 +240,13 @@ function postContent(accounts) {
   };
 }
 
+function textLimits(c) {
+  return [
+    c.threads && ["Threads", 500],
+    c.telegram && ["Telegram", c.attached ? 1024 : 4096],
+    c.linkedin && ["LinkedIn", 3000],
+  ].filter(Boolean);
+}
 function requirementsFor(content) {
   const requirements = [];
   if (content.youtube) {
@@ -250,7 +265,7 @@ function requirementsFor(content) {
       name: "JPG, PNG or MP4",
       ready: content.attached,
     });
-  } else if (content.facebook && !content.attached) {
+  } else if ((content.facebook || content.linkedin || content.threads || content.telegram) && !content.attached) {
     requirements.push({
       field: "caption",
       name: "Post text",
@@ -310,7 +325,7 @@ function preview() {
   const { facebook, youtube, instagram, attached, video, caption } = content;
   const any = targets.length > 0;
   const showTitle = youtube || (facebook && video);
-  const needsText = facebook && !youtube && !instagram && !attached;
+  const needsText = any && !youtube && !instagram && !attached;
   const needsMedia = youtube || instagram;
   const readyCount = data.accounts.filter((account) =>
     data.ready.includes(account.platform),
@@ -352,7 +367,8 @@ function preview() {
     : "What would you like to share?";
   if (!any) $("caption-count").textContent = "";
   else {
-    const counts = [];
+    const counts = textLimits(content).map(([name,max]) => `${[...caption].length} / ${max} for ${name}`);
+    $("caption-count").classList.toggle("over-limit", textLimits(content).some(([,limit])=>[...caption].length>limit));
     if (instagram)
       counts.push(`${[...caption].length} / 2,200 characters for Instagram`);
     if (youtube)
@@ -370,6 +386,8 @@ function preview() {
     : instagram
       ? "Choose or drop one JPG, PNG or MP4 up to 100 MB. Instagram adjusts the framing."
       : "Optional with text. Choose or drop one JPG, PNG or MP4 up to 100 MB.";
+  if (content.telegram) $("upload-help").textContent = youtube ? "Choose one MP4 up to 50 MB for Telegram." : "Telegram accepts one photo or an MP4 up to 50 MB. A media caption can have 1,024 characters.";
+  if (content.linkedin) $("upload-help").textContent += " LinkedIn posts are public on your personal profile.";
   field("file").accept = youtube
     ? ".mp4,video/mp4"
     : ".jpg,.jpeg,.png,.mp4,image/jpeg,image/png,video/mp4";
@@ -427,7 +445,7 @@ function visual() {
   const saved = prior?.media && !field("remove").checked ? prior : null;
   const savedUrl = saved ? "/preview/" + saved.id : null;
   const video = original ? isVideo(original) : saved?.media.endsWith(".mp4");
-  imageEditor.setSource(video ? null : original || savedUrl);
+  imageEditor.setSource(video ? null : original || (savedUrl ? savedUrl + "?workspace=" + workspaceId : null));
   $("preview-layout").hidden = !video;
   $("visual").dataset.frame = video ? frame : "original";
   if (!video) selectFrame("original");
@@ -446,7 +464,7 @@ function visual() {
   $("undo-image").hidden = !imageEditor.applied;
   const size = imageEditor.dimensions();
   $("image-info").textContent = size
-    ? `${size[0]} × ${size[1]} px${imageEditor.applied ? " · edited JPG" : ""} · ${instagramImageRatio(...size) ? "fits Instagram" : "will auto-fit for Instagram"}`
+    ? `${size[0]} × ${size[1]} px${imageEditor.applied ? " · edited JPG" : ""}`
     : "";
 }
 function reset(p) {
@@ -455,6 +473,7 @@ function reset(p) {
   for (const input of form.querySelectorAll("[aria-invalid]"))
     input.removeAttribute("aria-invalid");
   note("");
+  field("edit").value = "";
   prior = p;
   $("heading").textContent = p ? "Edit draft" : "Create a post";
   if (p) {
@@ -551,6 +570,10 @@ form.onsubmit = (e) => {
     return invalid(
       networks[unready.platform] + " needs setup. Open Accounts to check.",
     );
+  for (const [name,max] of textLimits(content)) {
+    if ([...content.caption].length>max) return invalid(name+" allows up to "+max+" characters for this post.", "caption");
+  }
+  if (content.telegram && content.video && content.file?.size>50000000) return invalid("Choose an MP4 up to 50 MB for Telegram.","file");
   if (content.instagram && [...content.caption].length > 2200) {
     return invalid(
       "Shorten the Instagram caption to 2,200 characters.",
@@ -578,7 +601,7 @@ form.onsubmit = (e) => {
     $("publish-targets").replaceChildren(
       ...selected.map((account) => {
         const item = document.createElement("li");
-        item.textContent = networks[account.platform] + " · " + account.name;
+        item.textContent = networks[account.platform] + " · " + account.name + (account.platform === "linkedin" ? " · Public profile post" : "");
         return item;
       }),
     );
@@ -666,7 +689,7 @@ function job(j) {
         ? btn("resend", j.id, "I checked · resend")
         : status === "failed"
           ? btn("retry", j.id, "Retry")
-          : status === "submitted"
+          : status === "submitted" && ["facebook","instagram","youtube"].includes(j.platform)
             ? btn("stats", j.id, "Refresh metrics")
             : "") +
     "</div>" +
@@ -716,8 +739,12 @@ function activity() {
       .join("") || "<p>Your posts and drafts will appear here.</p>";
 }
 async function refresh() {
+  const id = workspaceId;
   const s = await api("state");
-  if (!s) return;
+  if (!s || id !== workspaceId || switching) return;
+  renderState(s);
+}
+function renderState(s) {
   if (data && data.email !== s.email) {
     location.replace("/");
     return;
@@ -782,6 +809,14 @@ async function refresh() {
         "<h3>" +
         title +
         "</h3>" +
+        "<p class='network-description'>" + ({
+          linkedin:"Public posts on your personal profile",
+          telegram:"Send to a channel through its admin bot",
+          threads:"Text, photos and videos on your profile",
+          facebook:"Publish to a Page you manage",
+          instagram:"Photos and Reels for professional accounts",
+          youtube:"Upload videos to your channel"
+        })[p] + "</p>" +
         (s.ready.includes(p)
           ? btn(
               "connect",
@@ -825,6 +860,12 @@ document.addEventListener("click", async (e) => {
   const { act, id, tab: next } = b.dataset;
   if (next) return tab(next);
   if (!act) return;
+  if (act === "connect" && id === "telegram") {
+    $("botForm").reset();
+    $("botError").hidden = true;
+    $("botDialog").showModal();
+    return;
+  }
   if (act === "edit") {
     reset(data.posts.find((p) => p.id === +id));
     return tab("compose");
@@ -853,9 +894,34 @@ document.addEventListener("click", async (e) => {
     await refresh();
   }, b);
 });
+$("botCancel").onclick = () => $("botDialog").close();
+$("botDialog").onclose = () => $("botForm").reset();
+$("botDialog").oncancel = (e) => { if ($("botSubmit").disabled) e.preventDefault(); };
+$("botForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const space = workspaceId;
+  $("botSubmit").disabled = $("botCancel").disabled = true;
+  $("botSubmit").textContent = "Checking permissions…";
+  $("botError").hidden = true;
+  try {
+    const outcome = await api("connect/telegram", {channel:$("channelId").value.trim(), token:$("botToken").value.trim()}, space);
+    $("botDialog").close();
+    if (outcome && space === workspaceId) {
+      await run(refresh);
+      note(outcome.message,"success");
+    }
+  } catch(err) {
+    $("botError").textContent = err.message;
+    $("botError").hidden = false;
+  } finally {
+    $("botToken").value = "";
+    $("botSubmit").disabled = $("botCancel").disabled = false;
+    $("botSubmit").textContent = "Connect channel";
+  }
+};
 setInterval(() => {
   if (
-    data &&
+    data && !switching &&
     ["history", "dashboard"].includes(page) &&
     data.posts.some((p) =>
       p.jobs.some((j) => ["sending", "queued"].includes(j.status)),

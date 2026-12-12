@@ -11,7 +11,12 @@
     <script defer src="/static/workspace.js"></script>
   </head>
   <body>
-    <section id="gate">
+    <div id="boot" role="status">
+      <span aria-hidden="true">✳</span><strong>Cruxhub Studio</strong>
+      <p id="bootStatus">Opening your workspace…</p>
+      <button id="bootRetry" hidden>Try again</button>
+    </div>
+    <section id="gate" hidden>
       <div class="auth-brand">
         <strong class="studio-word"><span aria-hidden="true">✳</span> Cruxhub Studio</strong>
         <div class="brand-copy">
@@ -21,6 +26,9 @@
             <span><i class="facebook">f</i>Facebook</span>
             <span><i class="instagram">◎</i>Instagram</span>
             <span><i class="youtube">▶</i>YouTube</span>
+            <span><i class="linkedin">in</i>LinkedIn</span>
+            <span><i class="telegram">➤</i>Telegram</span>
+            <span><i class="threads">@</i>Threads</span>
           </div>
         </div>
       </div>
@@ -104,7 +112,7 @@
           <a href="/privacy" target="_blank" rel="noopener">Privacy</a>
         </div>
       </div>
-      <div id="connection" role="status" hidden></div>
+      <div id="switchStatus" role="status" hidden></div><div id="connection" role="status" hidden></div>
       <section id="spaces" hidden>
         <h1>Workspaces</h1>
         <form id="newSpace" class="card">
@@ -123,7 +131,25 @@
           <p id="spaceMessage" class="inline-message" hidden role="status"></p>
           <button class="primary">Create workspace</button>
         </form>
+        <h2>Your workspaces</h2>
+        <p id="spaceStatus" role="status"></p>
         <div id="spaceList"></div>
+        <dialog id="deleteSpace" aria-labelledby="deleteTitle">
+          <form id="deleteForm">
+            <small>WORKSPACE SETTINGS</small>
+            <h2 id="deleteTitle">Delete workspace?</h2>
+            <p>This permanently removes the workspace, connected accounts, files, drafts and history from Studio. Scheduled posts will be cancelled. Posts already published on social networks stay online.</p>
+            <label>Type <strong id="deleteName"></strong> to confirm
+              <input id="nameCheck" maxlength="60" autocomplete="off" required spellcheck="false">
+            </label>
+            <label>Current Studio password
+              <input type="password" autocomplete="current-password" id="passwordCheck" required maxlength="128">
+            </label>
+            <p id="deleteError" class="inline-message" data-kind="error" role="alert" hidden></p>
+            <div class="row"><button type="button" id="keepSpace">Cancel</button>
+              <button id="eraseSpace" type="submit" disabled>Delete permanently</button></div>
+          </form>
+        </dialog>
       </section>
       <section id="dashboard" hidden>
         <small>WORKSPACE OVERVIEW</small>
@@ -143,7 +169,7 @@
           <button data-tab="history">View activity</button>
         </div>
       </section>
-      <section id="compose">
+      <section id="compose" hidden>
         <h1 id="heading">Create a post</h1>
         <form id="post" novalidate>
           <div class="card">
@@ -388,6 +414,25 @@
         <div id="users"></div>
       </section>
     </main>
+    <dialog id="botDialog" aria-labelledby="botTitle">
+      <form id="botForm" autocomplete="off">
+        <i class="telegram" aria-hidden="true">➤</i>
+        <h2 id="botTitle">Connect a Telegram channel</h2>
+        <p>Create a dedicated bot with <a href="https://t.me/BotFather" rel="noopener noreferrer" target="_blank">@BotFather</a>. Add it to your channel as an administrator and enable <strong>Post Messages</strong>.</p>
+        <label>Channel username or ID *
+          <input id="channelId" required maxlength="40" placeholder="@mychannel or -100…" spellcheck="false" autocapitalize="off">
+        </label>
+        <label>Bot token *
+          <input id="botToken" type="password" required maxlength="128" placeholder="Paste the token privately" autocomplete="new-password">
+        </label>
+        <small>The token is encrypted when saved. Only connect a bot and channel you control.</small>
+        <p id="botError" role="alert" hidden></p>
+        <div class="row">
+          <button type="button" id="botCancel">Cancel</button>
+          <button type="submit" class="primary" id="botSubmit">Connect channel</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="confirm-action" aria-labelledby="confirm-action-title">
       <h2 id="confirm-action-title">Confirm action</h2>
       <p id="confirm-action-text"></p>

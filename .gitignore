@@ -11,3 +11,9 @@ __pycache__/
 .venv/
 .ruff_cache/
 *.pyc
+live/
+backup/
+*.pem
+*.sqlite*
+*.mp4
+*.jpg

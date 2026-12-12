@@ -16,14 +16,14 @@
         Studio passes your email and password to Firebase Authentication. Gmail
         receives your email address and verification message to deliver the
         one-time code. A copy may remain in the sender’s Sent folder. Codes expire after ten minutes. Studio stores a keyed
-        digest for verification and keeps send timestamps for rate limiting.
+        digest for verification and uses the issue time to check expiry.
         Review
         <a href="https://policies.google.com/privacy">Google’s Privacy Policy</a
         >.
       </p>
       <h2>What Studio stores</h2>
       <p>
-        The operator stores your Firebase identifier, email address, workspaces,
+        The operator uses Firebase Cloud Firestore for your Firebase identifier, email address, workspaces,
         account names and IDs, encrypted authorization tokens, media, captions,
         schedules, delivery results and requested statistics. Studio uses an
         eight-hour session cookie and saves your theme preference in the
@@ -38,9 +38,9 @@
       </p>
       <h2>Social platforms</h2>
       <p>
-        Studio uses YouTube API Services and Meta APIs to list authorized
+        Studio uses YouTube API Services, Meta APIs (Facebook, Instagram and Threads), LinkedIn and Telegram Bot API to list authorized
         channels, upload the content you select and retrieve delivery
-        information. Instagram retrieves media using a temporary signed URL.
+        information. LinkedIn profile posts are public. Telegram bot tokens are encrypted in Studio and used to check channel permissions and send your posts. A token can control the bot beyond this channel, so use a dedicated bot. Instagram and Threads retrieve media using temporary signed URLs. See <a href="https://www.linkedin.com/legal/privacy-policy">LinkedIn privacy</a> and <a href="https://telegram.org/privacy">Telegram privacy</a> for details.
         Anyone with that link can fetch the media while it is valid. Review
         <a href="https://www.facebook.com/privacy/policy/"
           >Meta’s privacy policy</a
@@ -48,7 +48,7 @@
       </p>
       <h2>Retention and choices</h2>
       <p>
-        Disconnect to remove the saved grant from Studio. Posts and uploaded
+        Delete a workspace in Workspaces to remove its Studio records and stored uploads. Database backups can persist until the hosting provider’s retention period ends. Disconnect to remove the saved grant from Studio. Posts and uploaded
         files are kept until you remove them or the operator processes a
         deletion request. Backup copies can remain until rotated. See
         <a href="/delete-data">data deletion instructions</a> for provider

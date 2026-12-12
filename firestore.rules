@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // For a dedicated Studio project. Only the server uses Firestore via IAM.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

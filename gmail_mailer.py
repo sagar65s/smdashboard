@@ -1,4 +1,5 @@
 """Send registration codes from the operator's Gmail via HTTPS."""
+
 import base64
 import logging
 import os
@@ -23,9 +24,23 @@ _log = logging.getLogger(__name__)
 def _fail(stage, status=0, reason="unknown"):
     # Never log Google's payload, request headers, addresses, codes or credentials.
     _log.warning("Gmail OTP stage=%s status=%d reason=%s", stage, status, reason)
-    if status == 429 or reason in {"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"}:
+    if stage == "refresh" and reason in {"invalid_grant", "invalid_client"}:
+        _log.warning(
+            "Reconnect the sender using gmail_setup.py and replace all three GMAIL_ settings together."
+        )
+        raise HTTPException(
+            503,
+            "Email verification is unavailable. Contact support to reconnect the Gmail sender.",
+        )
+    if status == 429 or reason in {
+        "rateLimitExceeded",
+        "userRateLimitExceeded",
+        "dailyLimitExceeded",
+    }:
         raise HTTPException(429, "Email sending limit reached. Please try later.")
-    raise HTTPException(503, "Could not send your code. Try again later or contact support.")
+    raise HTTPException(
+        503, "Could not send your code. Try again later or contact support."
+    )
 
 
 def _google(url, stage, **options):
@@ -43,12 +58,26 @@ def _google(url, stage, **options):
         err = payload.get("error")
         if isinstance(err, dict):
             items = err.get("errors")
-            err = (items[0].get("reason") if isinstance(items, list) and items
-                   and isinstance(items[0], dict) else err.get("status"))
-        known = ("invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope",
-                 "insufficientPermissions", "accessNotConfigured", "authError",
-                 "rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded",
-                 "failedPrecondition", "PERMISSION_DENIED", "invalidArgument")
+            err = (
+                items[0].get("reason")
+                if isinstance(items, list) and items and isinstance(items[0], dict)
+                else err.get("status")
+            )
+        known = (
+            "invalid_grant",
+            "invalid_client",
+            "unauthorized_client",
+            "invalid_scope",
+            "insufficientPermissions",
+            "accessNotConfigured",
+            "authError",
+            "rateLimitExceeded",
+            "userRateLimitExceeded",
+            "dailyLimitExceeded",
+            "failedPrecondition",
+            "PERMISSION_DENIED",
+            "invalidArgument",
+        )
         if stage == "send" and response.status_code == 401:
             return None
         _fail(stage, response.status_code, err if err in known else "rejected")
@@ -64,14 +93,19 @@ def _access(rejected=None):
         data = {"grant_type": "refresh_token"}
         for field in ("client_id", "client_secret", "refresh_token"):
             name = "GMAIL_" + field.upper()
-            data[field] = os.getenv(name, "").strip()
+            data[field] = os.getenv(name, "").strip().strip("\"'").strip()
             if not data[field]:
                 _fail("config", reason=name)
         _token = ""
         result = _google(_TOKEN_URL, "refresh", data=data)
         value = result.get("access_token")
         ttl = result.get("expires_in")
-        if not isinstance(value, str) or not value or not isinstance(ttl, int) or ttl <= 0:
+        if (
+            not isinstance(value, str)
+            or not value
+            or not isinstance(ttl, int)
+            or ttl <= 0
+        ):
             _fail("refresh", reason="invalid_response")
         _token = value
         _deadline = now + min(ttl, 3600) - 60
@@ -96,8 +130,12 @@ def send_email(email, code):
     token = None
     for _ in range(2):
         token = _access(token)
-        sent = _google(_SEND_URL, "send", headers={"Authorization": "Bearer " + token},
-                       json={"raw": raw})
+        sent = _google(
+            _SEND_URL,
+            "send",
+            headers={"Authorization": "Bearer " + token},
+            json={"raw": raw},
+        )
         if sent is None:
             continue  # Retry only an explicit authentication rejection.
         if not sent.get("id"):

@@ -69,7 +69,15 @@ class SocialProviders:
             "response_type": "code",
             "state": state,
         }
-        if platform == "facebook":
+        if platform == "linkedin":
+            url = "https://www.linkedin.com/oauth/v2/authorization"
+            args.update(scope="openid profile w_member_social")
+        elif platform == "threads":
+            url = "https://threads.com/oauth/authorize"
+            args.update(scope="threads_basic,threads_content_publish")
+        elif platform == "telegram":
+            raise ProviderError(message="Use the channel connection form.")
+        elif platform == "facebook":
             url = f"https://www.facebook.com/{self.settings.graph_version}/dialog/oauth"
             args.update(
                 config_id=self.settings.facebook_config,
@@ -207,6 +215,30 @@ class SocialProviders:
             "redirect_uri": self.settings.callback(platform),
             "code": code,
         }
+        if platform == "linkedin":
+            data["grant_type"] = "authorization_code"
+            return self.token(
+                await self.request(
+                    "POST", "https://www.linkedin.com/oauth/v2/accessToken", data=data
+                )
+            )
+        if platform == "threads":
+            data["grant_type"] = "authorization_code"
+            short = self.token(
+                await self.request(
+                    "POST", "https://graph.threads.net/oauth/access_token", data=data
+                )
+            )
+            long = await self.request(
+                "GET",
+                "https://graph.threads.net/access_token",
+                params={
+                    "grant_type": "th_exchange_token",
+                    "client_secret": secret,
+                    "access_token": short["access_token"],
+                },
+            )
+            return self.token(long)
         if platform == "facebook":
             short = await self.request(
                 "GET", f"{self.facebook}/oauth/access_token", params=data
@@ -275,7 +307,9 @@ class SocialProviders:
             )
         if platform == "youtube":
             scope = data.get("scope")
-            if isinstance(scope, str) and not set(YOUTUBE_SCOPES).issubset(scope.split()):
+            if isinstance(scope, str) and not set(YOUTUBE_SCOPES).issubset(
+                scope.split()
+            ):
                 raise ProviderError(
                     message=(
                         "Google returned only some requested YouTube permissions. "
@@ -293,6 +327,32 @@ class SocialProviders:
     async def accounts(self, platform, token):
         access_token = token["access_token"]
         headers = {"Authorization": f"Bearer {access_token}"}
+        if platform == "telegram":
+            from channels import telegram_channel
+
+            return [await telegram_channel(self.client, access_token, token["channel"])]
+        if platform in ("linkedin", "threads"):
+            if platform == "linkedin":
+                profile = await self.request(
+                    "GET", "https://api.linkedin.com/v2/userinfo", headers=headers
+                )
+                rid, name = (
+                    profile.get("sub"),
+                    profile.get("name") or profile.get("given_name"),
+                )
+            else:
+                profile = await self.request(
+                    "GET",
+                    "https://graph.threads.net/v1.0/me",
+                    params={"fields": "id,username"},
+                    headers=headers,
+                )
+                rid, name = profile.get("id"), "@" + str(profile.get("username") or rid)
+            if not rid:
+                raise ProviderError(
+                    message="Profile unavailable. Check profile permission and reconnect."
+                )
+            return [{"id": str(rid), "name": str(name or rid)}]
         if platform == "instagram" and not token.get("config_id"):
             result = await self.request(
                 "GET",
@@ -390,6 +450,36 @@ class SocialProviders:
                 },
             )
             return self.token(data)
+        if platform == "threads" and now < expiry <= now + 7 * 86400:
+            return self.token(
+                await self.request(
+                    "GET",
+                    "https://graph.threads.net/refresh_access_token",
+                    params={
+                        "grant_type": "th_refresh_token",
+                        "access_token": token["access_token"],
+                    },
+                )
+            )
+        if (
+            platform == "linkedin"
+            and token.get("refresh_token")
+            and now < expiry <= now + 86400
+        ):
+            cid, secret = self.settings.oauth_credentials(platform)
+            return self.token(
+                await self.request(
+                    "POST",
+                    "https://www.linkedin.com/oauth/v2/accessToken",
+                    data={
+                        "grant_type": "refresh_token",
+                        "refresh_token": token["refresh_token"],
+                        "client_id": cid,
+                        "client_secret": secret,
+                    },
+                ),
+                token,
+            )
         if expiry > now + 120:
             return token
         if platform == "youtube" and token.get("refresh_token"):

@@ -33,7 +33,9 @@ def prepare_photo(source: Path, destination: Path) -> Path:
                 width, height = 1080, 566
             fitted = ImageOps.contain(image, (width, height), Image.Resampling.LANCZOS)
             canvas = Image.new("RGB", (width, height), "white")
-            canvas.paste(fitted, ((width - fitted.width) // 2, (height - fitted.height) // 2))
+            canvas.paste(
+                fitted, ((width - fitted.width) // 2, (height - fitted.height) // 2)
+            )
             canvas.save(destination, format="JPEG", quality=91)
             return destination
     except (OSError, ValueError) as exc:
@@ -48,25 +50,70 @@ async def prepare_reel(source: Path, destination: Path):
         # The stored input is an MP4. Prevent its container from following external references.
         process = await asyncio.create_subprocess_exec(
             ffmpeg,
-            "-hide_banner", "-nostdin", "-loglevel", "error",
-            "-progress", "pipe:1",
-            "-protocol_whitelist", "file,pipe", "-f", "mov",
-            "-enable_drefs", "0", "-use_absolute_path", "0",
-            "-threads", "2", "-i", str(source),
-            "-map", "0:V:0", "-map", "0:a:0?",
-            "-map_metadata", "-1", "-map_chapters", "-1",
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-progress",
+            "pipe:1",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-f",
+            "mov",
+            "-enable_drefs",
+            "0",
+            "-use_absolute_path",
+            "0",
+            "-threads",
+            "2",
+            "-i",
+            str(source),
+            "-map",
+            "0:V:0",
+            "-map",
+            "0:a:0?",
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
             "-vf",
             (
                 f"scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=decrease:"
                 f"force_divisible_by=2,pad={REEL_WIDTH}:{REEL_HEIGHT}:(ow-iw)/2:(oh-ih)/2:"
                 "color=black,setsar=1,fps=30"
             ),
-            "-t", str(REEL_MAX_SECONDS + 1),
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast",
-            "-crf", "23", "-maxrate", "2.4M", "-bufsize", "4.8M", "-threads", "2",
-            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
-            "-use_editlist", "0", "-movflags", "+faststart", "-y", str(destination),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            "-t",
+            str(REEL_MAX_SECONDS + 1),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-maxrate",
+            "2.4M",
+            "-bufsize",
+            "4.8M",
+            "-threads",
+            "2",
+            "-c:a",
+            "aac",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-b:a",
+            "128k",
+            "-use_editlist",
+            "0",
+            "-movflags",
+            "+faststart",
+            "-y",
+            str(destination),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
         )
     except (OSError, RuntimeError) as exc:
         raise ProviderError(
@@ -92,7 +139,9 @@ async def prepare_reel(source: Path, destination: Path):
             message="Could not convert this video to an Instagram Reel. Try opening the MP4 locally or exporting it again."
         )
     if destination.stat().st_size > 300_000_000:
-        raise ProviderError(message="The prepared Reel is over 300 MB. Upload a shorter MP4.")
+        raise ProviderError(
+            message="The prepared Reel is over 300 MB. Upload a shorter MP4."
+        )
     times = [
         int(line.partition(b"=")[2])
         for line in progress.splitlines()
@@ -114,7 +163,9 @@ async def instagram_delivery_copy(source: Path):
             yield destination
         else:
             # Finish disk I/O before the context exits, including on graceful shutdown.
-            task = asyncio.create_task(asyncio.to_thread(prepare_photo, source, destination))
+            task = asyncio.create_task(
+                asyncio.to_thread(prepare_photo, source, destination)
+            )
             try:
                 prepared = await asyncio.shield(task)
             except asyncio.CancelledError:

@@ -188,7 +188,7 @@ class ComposeImageEditor {
       return null;
     }
     this.control("size").textContent = `${width} × ${height} px · JPG`;
-    this.control("status").textContent = instagramImageRatio(width, height)
+    this.control("status").textContent = !document.querySelector("#dest input:checked ~ .instagram") ? "Ready to apply your crop." : instagramImageRatio(width, height)
       ? "Aspect ratio fits Instagram feed photos."
       : "Outside Instagram’s range. Choose Square, Portrait or Landscape for Instagram.";
     this.canvas.width = width;

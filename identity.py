@@ -16,7 +16,7 @@ from gmail_mailer import send_email
 from settings import db, key
 
 _lock = threading.Lock()
-_otp_key = hmac.digest(key.read_bytes(), b"studio-registration-v1", "sha256")
+_otp_key = hmac.digest(key, b"studio-registration-v1", "sha256")
 
 
 def firebase():
@@ -40,45 +40,24 @@ def signature(challenge, email, password, code):
 
 
 def issue(email, password):
-    now = time.time()
     code = f"{secrets.randbelow(1000000):06d}"
     challenge = secrets.token_urlsafe(32)
+    send_email(email, code)
+    now = time.time()
     with db() as c:
-        c.execute("begin immediate")
+        c.serialize()
         c.execute("delete from email_codes where created<=?", (now - 600,))
-        c.execute("delete from email_sends where sent<=?", (now - 3600,))
-         count, last = c.execute(
-            "select count(*),max(sent) from email_sends where email=?", (email,)
-        ).fetchone()
-        if count >= 5 or (last and now - last < 60):
-            raise HTTPException(
-                429, "Wait one minute between codes. Limit 5 codes per email per hour."
-            )
-        if (
-            c.execute(
-                "select count(*) from email_sends where sent>?", (now - 60,)
-            ).fetchone()[0]
-            >= 30
-        ):
-            raise HTTPException(429, "Email limit reached. Try later.")
-        c.execute("insert into email_sends values(?,?)", (email, now))
         c.execute(
-            "insert or replace into email_codes values(?,?,?,?,5)",
+            "insert into email_codes values(?,?,?,?,5) on conflict(email) do update set challenge=excluded.challenge, signature=excluded.signature, created=excluded.created, remaining=5",
             (email, challenge, signature(challenge, email, password, code), now),
         )
-    try:
-        send_email(email, code)
-    except Exception:
-        with db() as c:
-            c.execute("delete from email_codes where challenge=?", (challenge,))
-        raise
     return challenge
 
 
 def consume(email, password, challenge, code):
     valid = False
     with db() as c:
-        c.execute("begin immediate")
+        c.serialize()
         row = c.execute(
             "select * from email_codes where email=? and challenge=? and created>?",
             (email, challenge, time.time() - 600),
@@ -103,7 +82,9 @@ def consume(email, password, challenge, code):
 def service_error(stage, reason):
     # Log only fixed codes or exception class names. Never include request data.
     logging.warning("Firebase auth stage=%s reason=%s", stage, reason)
-    raise HTTPException(503, "Sign-in service unavailable. Please try later or contact support.")
+    raise HTTPException(
+        503, "Sign-in service unavailable. Please try later or contact support."
+    )
 
 
 def sign_in(email, password):
@@ -118,23 +99,40 @@ def sign_in(email, password):
         if response.status_code >= 400:
             err = response.json().get("error", {})
             reason = str(err.get("message", "")).split(" : ")[0]
-            if reason in ("INVALID_PASSWORD", "EMAIL_NOT_FOUND", "INVALID_LOGIN_CREDENTIALS", "INVALID_EMAIL"):
+            if reason in (
+                "INVALID_PASSWORD",
+                "EMAIL_NOT_FOUND",
+                "INVALID_LOGIN_CREDENTIALS",
+                "INVALID_EMAIL",
+            ):
                 raise HTTPException(403, "Email or password is incorrect. Try again.")
             if reason == "USER_DISABLED":
                 raise HTTPException(403, "This account is disabled. Contact support.")
             if response.status_code == 429 or reason.startswith("TOO_MANY_ATTEMPTS"):
-                raise HTTPException(429, "Too many sign-in attempts. Wait and try again.")
-            if reason in ("OPERATION_NOT_ALLOWED", "CONFIGURATION_NOT_FOUND", "API_KEY_INVALID", "PROJECT_NOT_FOUND"):
+                raise HTTPException(
+                    429, "Too many sign-in attempts. Wait and try again."
+                )
+            if reason in (
+                "OPERATION_NOT_ALLOWED",
+                "CONFIGURATION_NOT_FOUND",
+                "API_KEY_INVALID",
+                "PROJECT_NOT_FOUND",
+            ):
                 service_error("password", reason)
             service_error("password", "HTTP_" + str(response.status_code))
         response.raise_for_status()
         claims = auth.verify_id_token(
-            response.json()["idToken"], app=app, check_revoked=True, clock_skew_seconds=5
+            response.json()["idToken"],
+            app=app,
+            check_revoked=True,
+            clock_skew_seconds=5,
         )
     except HTTPException:
         raise
     except (auth.UserDisabledError, auth.RevokedIdTokenError):
-        raise HTTPException(403, "This sign-in is no longer valid. Contact support.") from None
+        raise HTTPException(
+            403, "This sign-in is no longer valid. Contact support."
+        ) from None
     except Exception as exc:
         service_error("password-or-token", type(exc).__name__)
     if (
@@ -177,7 +175,10 @@ def authenticate(action, body):
         or "\0" in password
     ):
         raise HTTPException(
-            400, "Enter a valid email and password." if action == "login" else "Enter a valid email and a password of 10–128 characters."
+            400,
+            "Enter a valid email and password."
+            if action == "login"
+            else "Enter a valid email and a password of 10–128 characters.",
         )
     if action == "login":
         return email, sign_in(email, password)
