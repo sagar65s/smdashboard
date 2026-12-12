@@ -12,6 +12,7 @@ import httpx
 from fastapi import HTTPException
 from firebase_admin import auth, get_app, initialize_app
 
+from gmail_mailer import send_email
 from settings import db, key
 
 _lock = threading.Lock()
@@ -31,32 +32,6 @@ def firebase():
             return get_app()
         except ValueError:
             return initialize_app(options={"projectId": project, "httpTimeout": 12})
-
-
-def send_email(email, code):
-    sender = os.getenv("OTP_FROM_EMAIL")
-    api_key = os.getenv("RESEND_API_KEY")
-    if not sender or not api_key:
-        raise HTTPException(
-            503, "Email verification needs a sender and Resend API key."
-        )
-    try:
-        response = httpx.post(
-            "https://api.resend.com/emails",
-            headers={"Authorization": "Bearer " + api_key},
-            json={
-                "from": sender,
-                "to": [email],
-                "subject": "Verify your Cruxhub email",
-                "text": f"Your Cruxhub verification code is {code}. It expires in 10 minutes. Do not share it. If you did not request this, ignore this email.",
-            },
-            timeout=15,
-        )
-        response.raise_for_status()
-    except httpx.HTTPError:
-        raise HTTPException(
-            503, "Could not send the code. Check the email sender setup and retry."
-        )
 
 
 def signature(challenge, email, password, code):
