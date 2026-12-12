@@ -1,0 +1,11 @@
+.env
+data/
+__pycache__/
+*.json
+*.key
+*.db*
+*.exe
+*.log
+.env.*
+!.env.example
+.venv/

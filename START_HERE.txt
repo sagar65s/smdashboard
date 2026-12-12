@@ -1,0 +1,6 @@
+CRUXHUB STUDIO  /  FIREBASE SMS AND WORKSPACES
+
+Start with README.md. The old workspace signup code is retired.
+Before first sign-in, configure Firebase Phone Authentication and a stable HTTPS domain.
+Returning users must select “Link my old Studio login” on their FIRST verified phone sign-in
+to keep their existing workspace. Back up the old data/live folder first.

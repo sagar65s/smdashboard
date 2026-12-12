@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cruxhub • Social studio</title>
+    <link rel="stylesheet" href="/static/site.css" />
+    <script defer src="/static/image-editor.js"></script>
+    <script defer src="/static/site.js"></script>
+    <link rel="stylesheet" href="/static/workspace.css" />
+    <script defer src="/static/workspace.js"></script>
+  </head>
+  <body>
+    <section id="gate">
+      <div>
+        <small>✳ CRUXHUB STUDIO</small>
+        <h1>One post.<br />More places.</h1>
+        <p>
+          Manage each brand in its own workspace. Connect channels, schedule
+          posts and track delivery.
+        </p>
+        <div class="logos">
+          <i class="facebook">f</i><i class="instagram">◎</i
+          ><i class="youtube">▶</i>
+        </div>
+        <p>
+          <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> ·
+          <a href="/delete-data">Data deletion</a>
+        </p>
+      </div>
+      <form id="auth" class="card">
+        <h2>Sign in or create an account</h2>
+        <label
+          >Mobile number with country code<input
+            required
+            id="phone"
+            type="tel"
+            autocomplete="tel"
+            placeholder="+91 98765 43210"
+        /></label>
+        <details id="legacy">
+          <summary>Link my old Studio login</summary>
+          <p>
+            Use this on your first phone sign-in to keep your existing posts and
+            accounts.
+          </p>
+          <label
+            >Previous email<input
+              id="oldEmail"
+              type="email"
+              autocomplete="username"
+          /></label>
+          <label
+            >Previous password<input
+              id="oldPassword"
+              type="password"
+              autocomplete="current-password"
+          /></label>
+        </details>
+        <label class="consent"
+          ><input type="checkbox" required id="consent" /> I accept the
+          <a href="/terms" target="_blank" rel="noopener">Terms</a> and
+          <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+          and agree to Google processing my number for SMS verification and
+          abuse prevention. Carrier rates may apply.</label
+        >
+        <div id="captcha"></div>
+        <label hidden id="codeBox"
+          >SMS verification code<input
+            id="otp"
+            inputmode="numeric"
+            pattern="[0-9]{6}"
+            maxlength="6"
+            autocomplete="one-time-code"
+        /></label>
+        <p id="auth-message" class="inline-message" hidden role="status"></p>
+        <button class="primary" id="go" disabled>Send OTP</button>
+        <button type="button" id="retryOtp" hidden>
+          Change number or resend
+        </button>
+      </form>
+    </section>
+    <main hidden id="studio">
+      <button id="menu" aria-label="Open navigation">☰</button>
+      <div id="shade" hidden></div>
+      <div id="rail">
+        <strong><b>✳</b> Cruxhub</strong>
+        <label>Workspace<select id="spacePicker"></select></label>
+        <nav>
+          <button data-tab="dashboard">Dashboard</button>
+          <button data-tab="spaces">Workspaces</button>
+          <button data-tab="channels">Social accounts</button>
+          <button data-tab="compose">Compose</button>
+          <button data-tab="history">Activity</button>
+          <button id="team" data-tab="admin" hidden>Users</button>
+        </nav>
+        <div class="railBottom">
+          <small id="mode"></small><span id="email"></span>
+          <button type="button" id="theme" aria-pressed="false">
+            Dark mode
+          </button>
+          <button id="logout">Sign out</button>
+          <a href="/terms" target="_blank" rel="noopener">Terms</a> ·
+          <a href="/privacy" target="_blank" rel="noopener">Privacy</a>
+        </div>
+      </div>
+      <div id="connection" role="status" hidden></div>
+      <section id="spaces" hidden>
+        <h1>Workspaces</h1>
+        <form id="newSpace" class="card">
+          <h2>Create a workspace</h2>
+          <p>
+            Keep each brand’s channels, drafts and posts together. Create a
+            workspace before connecting an account.
+          </p>
+          <label
+            >Workspace name<input
+              id="spaceName"
+              maxlength="60"
+              required
+              placeholder="e.g. Cruxhub Marketing"
+          /></label>
+          <p id="spaceMessage" class="inline-message" hidden role="status"></p>
+          <button class="primary">Create workspace</button>
+        </form>
+        <div id="spaceList"></div>
+      </section>
+      <section id="dashboard" hidden>
+        <small>WORKSPACE OVERVIEW</small>
+        <h1 id="workspaceTitle"></h1>
+        <div id="numbers"></div>
+        <div class="card">
+          <h2>Connected channels</h2>
+          <div id="dashAccounts"></div>
+          <button data-tab="channels">+ Add social account</button>
+          <button class="primary" data-tab="compose" id="write">
+            Create post
+          </button>
+        </div>
+        <div class="card">
+          <h2>Recent posts</h2>
+          <div id="recent"></div>
+          <button data-tab="history">View activity</button>
+        </div>
+      </section>
+      <section id="compose">
+        <h1 id="heading">Create a post</h1>
+        <form id="post" novalidate>
+          <div class="card">
+            <h2 class="panel-title">
+              Destinations
+              <span class="required-mark" aria-hidden="true">*</span>
+            </h2>
+            <div
+              id="dest"
+              role="group"
+              aria-label="Destinations, required"
+            ></div>
+            <div class="destination-actions">
+              <button type="button" id="choose">Select all</button>
+              <button type="button" id="clear-destinations" hidden>
+                Clear selection
+              </button>
+              <button type="button" data-tab="channels">
+                Connect an account
+              </button>
+            </div>
+            <p id="eligibility" class="compose-help" role="status"></p>
+            <input type="hidden" name="edit" />
+            <div id="compose-fields" hidden>
+              <hr />
+              <h2 class="panel-title">Content</h2>
+              <label id="title-field" hidden>
+                <span id="title-label">Video title</span>
+                <span
+                  id="title-required"
+                  class="required-mark"
+                  hidden
+                  aria-hidden="true"
+                  >*</span
+                >
+                <input
+                  name="title"
+                  maxlength="100"
+                  placeholder="Give your video a title"
+                />
+              </label>
+              <label>
+                <span id="caption-label">Caption</span>
+                <span
+                  id="caption-required"
+                  class="required-mark"
+                  hidden
+                  aria-hidden="true"
+                  >*</span
+                >
+                <textarea
+                  name="caption"
+                  rows="5"
+                  maxlength="5000"
+                  aria-describedby="caption-count"
+                ></textarea>
+              </label>
+              <p class="compose-help" id="caption-count" aria-live="polite"></p>
+              <details class="text-import">
+                <summary>Import caption from a text file</summary>
+                <p class="compose-help" id="blog-help">
+                  Choose a UTF-8 .txt or .md file. Its text goes into the
+                  caption box.
+                </p>
+                <label
+                  >Caption text file
+                  <input
+                    id="blog"
+                    type="file"
+                    accept=".txt,.md,text/plain,text/markdown"
+                    aria-describedby="blog-help"
+                /></label>
+              </details>
+              <label class="upload" id="upload-zone">
+                <strong id="upload-label">Photo or video</strong>
+                <span
+                  id="upload-required"
+                  class="required-mark"
+                  hidden
+                  aria-hidden="true"
+                  >*</span
+                >
+                <span id="upload-help" class="upload-help"></span>
+                <input
+                  type="file"
+                  name="file"
+                  accept=".jpg,.jpeg,.png,.mp4,image/jpeg,image/png,video/mp4"
+                  aria-describedby="upload-help"
+                />
+              </label>
+              <div class="attachment-row" id="attachment" hidden>
+                <p id="attachment-name" class="compose-help"></p>
+                <button type="button" id="clear-attachment">
+                  Remove attachment
+                </button>
+              </div>
+              <div class="media-actions" id="image-tools" hidden>
+                <div class="row">
+                  <button type="button" id="open-editor">Edit image</button>
+                  <button type="button" id="undo-image" hidden>
+                    Use original
+                  </button>
+                </div>
+                <p id="image-info" class="compose-help" role="status"></p>
+              </div>
+              <input
+                type="checkbox"
+                name="remove"
+                hidden
+                aria-label="Remove saved media"
+              />
+              <fieldset id="yt" hidden>
+                <legend>YouTube settings</legend>
+                <div class="platform-fields">
+                  <label>
+                    Visibility
+                    <select name="privacy">
+                      <option value="private">Private</option>
+                      <option value="unlisted">Unlisted</option>
+                      <option value="public">Public</option>
+                    </select>
+                  </label>
+                  <label>
+                    Made for kids
+                    <span class="required-mark" aria-hidden="true">*</span>
+                    <select name="kids" aria-required="true">
+                      <option value="">Select audience</option>
+                      <option value="yes">Yes</option>
+                      <option value="no">No</option>
+                    </select>
+                  </label>
+                </div>
+              </fieldset>
+            </div>
+          </div>
+          <aside>
+            <div class="card" id="compose-preview" hidden>
+              <h2 class="panel-title">Preview</h2>
+              <div
+                id="preview-layout"
+                class="row preview-layout"
+                hidden
+                aria-label="Video preview framing"
+              >
+                <button type="button" data-frame="original" aria-pressed="true">
+                  Original
+                </button>
+                <button
+                  type="button"
+                  data-frame="portrait"
+                  aria-pressed="false"
+                >
+                  Portrait
+                </button>
+                <button
+                  type="button"
+                  data-frame="landscape"
+                  aria-pressed="false"
+                >
+                  Landscape
+                </button>
+              </div>
+              <div id="visual">Your media will appear here</div>
+              <p id="media-delivery" class="compose-help" hidden></p>
+              <h3 id="pt"></h3>
+              <p id="pc"></p>
+              <div id="targets"></div>
+            </div>
+            <div class="card">
+              <h2 class="panel-title">Publish</h2>
+              <p id="select-first" class="compose-help">
+                Select a destination to start.
+              </p>
+              <p
+                id="compose-message"
+                class="inline-message"
+                hidden
+                role="status"
+              ></p>
+              <div id="compose-delivery" hidden>
+                <div id="requirements">
+                  <h3>Required to publish</h3>
+                  <ul id="required-list"></ul>
+                </div>
+                <label
+                  >Schedule · local time, optional<input
+                    name="when"
+                    type="datetime-local"
+                /></label>
+                <p id="hint">Leave blank to send immediately.</p>
+                <section
+                  id="publish-review"
+                  hidden
+                  aria-labelledby="publish-review-title"
+                  tabindex="-1"
+                >
+                  <h3 id="publish-review-title">Review delivery</h3>
+                  <p id="publish-timing"></p>
+                  <ul id="publish-targets"></ul>
+                  <p id="publish-media-plan" class="compose-help"></p>
+                  <div class="row">
+                    <button id="publish-cancel" type="button">Go back</button>
+                    <button id="publish-confirm" type="button">
+                      Confirm publish
+                    </button>
+                  </div>
+                </section>
+                <button class="primary" value="publish" id="publish">
+                  Publish all
+                </button>
+                <button value="draft">Save draft</button>
+                <button type="button" id="clearForm">Clear</button>
+              </div>
+            </div>
+          </aside>
+        </form>
+      </section>
+      <section id="channels" hidden>
+        <h1>Connected accounts</h1>
+        <p>
+          Sign in separately on each platform. Only accounts you authorize will
+          appear. Save your draft before leaving for login.
+        </p>
+        <div id="feedback" class="inline-message" role="status" hidden></div>
+        <div id="list"></div>
+        <h2>Add a social account</h2>
+        <div id="cards"></div>
+      </section>
+      <section id="history" hidden>
+        <h1>Activity</h1>
+        <p id="history-message" class="inline-message" hidden role="status"></p>
+        <div id="summary"></div>
+        <p>
+          Submitted means the provider returned an ID. Check processing and
+          visibility on the platform. Verify means the result is uncertain.
+        </p>
+        <div id="feed"></div>
+      </section>
+      <section id="admin" hidden>
+        <h1>Users</h1>
+        <p id="admin-message" class="inline-message" hidden role="status"></p>
+        <div id="users"></div>
+      </section>
+    </main>
+    <dialog id="confirm-action" aria-labelledby="confirm-action-title">
+      <h2 id="confirm-action-title">Confirm action</h2>
+      <p id="confirm-action-text"></p>
+      <form method="dialog" class="row">
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="confirm">Confirm</button>
+      </form>
+    </dialog>
+    <dialog id="image-editor" aria-labelledby="image-editor-title">
+      <div class="editor-header">
+        <h2 id="image-editor-title">Edit image</h2>
+        <button id="editor-close" type="button" aria-label="Close editor">
+          Close
+        </button>
+      </div>
+      <div class="editor-grid">
+        <div class="editor-preview">
+          <canvas id="editor-canvas" aria-label="Edited image preview"></canvas>
+          <p class="compose-help">
+            Drag to reposition. Use the sliders for precise adjustment.
+          </p>
+          <p id="editor-size" class="compose-help"></p>
+        </div>
+        <div class="editor-controls">
+          <label
+            >Output size
+            <select id="editor-preset">
+              <option value="1080x1080">Square · 1080 × 1080</option>
+              <option value="1080x1350">Portrait · 1080 × 1350</option>
+              <option value="1080x566">Landscape · 1080 × 566</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+          <div id="editor-custom" class="editor-fields" hidden>
+            <label
+              >Width (px)<input
+                id="editor-width"
+                type="number"
+                min="320"
+                max="1920"
+                value="1080"
+            /></label>
+            <label
+              >Height (px)<input
+                id="editor-height"
+                type="number"
+                min="168"
+                max="1920"
+                value="1080"
+            /></label>
+          </div>
+          <div class="editor-fields">
+            <label
+              >Framing
+              <select id="editor-mode">
+                <option value="fit">Fit entire image</option>
+                <option value="crop">Crop to fill</option>
+              </select>
+            </label>
+            <label
+              >Background <input id="editor-color" type="color" value="#ffffff"
+            /></label>
+          </div>
+          <div class="row">
+            <button type="button" id="editor-rotate">Rotate 90°</button>
+            <button type="button" id="editor-flip">Flip horizontally</button>
+          </div>
+          <label
+            >Zoom
+            <input
+              id="editor-zoom"
+              type="range"
+              min="100"
+              max="300"
+              value="100"
+          /></label>
+          <div class="editor-fields">
+            <label
+              >Horizontal position
+              <input id="editor-x" type="range" min="-100" max="100" value="0"
+            /></label>
+            <label
+              >Vertical position
+              <input id="editor-y" type="range" min="-100" max="100" value="0"
+            /></label>
+          </div>
+          <label
+            >Brightness
+            <input
+              id="editor-brightness"
+              type="range"
+              min="60"
+              max="140"
+              value="100"
+          /></label>
+          <p id="editor-status" class="compose-help" role="status"></p>
+          <div class="row">
+            <button type="button" id="editor-reset">Reset edits</button>
+            <button type="button" id="editor-download">Download JPG</button>
+          </div>
+          <button type="button" id="editor-apply" class="primary">
+            Use edited image
+          </button>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>
