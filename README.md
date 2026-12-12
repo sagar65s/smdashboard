@@ -1,5 +1,18 @@
 # Cruxhub Studio — Firebase email login and workspaces
 
+## Updating an existing Render service
+
+Deploy all changed Python and static files together. Keep your existing secret values and the same Firebase project. If main.py is at the root of your repository, copy the contents of Studio into that root. Do not commit .env or private JSON. Do not initialize a second database over existing data.
+
+For Render Free testing keep CRUX_DATA=/tmp/cruxhub if that is your current writable path. Do not point it at /var/data unless a disk is mounted there. Free storage can disappear on restart, redeploy or spin-down. Back up any data you need before redeploying. Firebase holds authentication identities only. Lost SQLite workspaces, linked channels, posts, files, local roles and sessions cannot be recovered from Firebase. For durable data use persistent storage. If an account needs to remain disabled across lost databases, disable it in Firebase as well.
+
+### Login checks
+
+- New account → verify the six-digit code once → create the first workspace. No code is sent during ordinary sign-in.
+- Returning user → Sign in with the original email and password. An existing verified Firebase password identity can start with an empty Studio profile if the local record is gone. This deployment assumes a Firebase project dedicated to Studio. Existing mismatched IDs are never merged.
+- If the server reports a service error, search Render logs for `Firebase auth stage=`. For OPERATION_NOT_ALLOWED enable Email/Password. For API key errors match the web key, project ID and firebase-admin.json to the same Firebase project. Check the secret file path and server permissions. Never paste credentials into support messages.
+- If the browser cannot keep the session, enable first-party cookies and use the exact HTTPS address configured below. A new sign-in session lasts eight hours.
+
 ## Existing Render deployment
 
 Service URL https://smdashboard-1vhv.onrender.com

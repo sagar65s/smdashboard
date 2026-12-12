@@ -73,9 +73,12 @@ function renderDashboard(s) {
       )
       .join("") || "<p>Your latest posts will appear here.</p>";
 }
-async function startStudio() {
+async function startStudio(afterLogin = false) {
   spaces = await api("workspaces");
-  if (!spaces) return;
+  if (!spaces) {
+    if (afterLogin) throw Error("Session could not start. Allow cookies for this site and sign in again.");
+    return;
+  }
   $("gate").hidden = true;
   $("studio").hidden = false;
   $("logout").hidden = false;
@@ -122,15 +125,39 @@ let mode = "login";
 let challenge;
 let resendTimer;
 
+function setReveal(visible) {
+  for (const id of ["password", "confirmPassword"])
+    $(id).type = visible ? "text" : "password";
+  $("showPass").textContent = visible ? "Hide password" : "Show password";
+  $("showPass").setAttribute("aria-pressed", String(visible));
+}
+$("showPass").onclick = () => setReveal($("password").type === "password");
 function showAuth(next) {
   mode = next;
+  if (next !== "verify") {
+    challenge = undefined;
+    clearInterval(resendTimer);
+    resendTimer = null;
+    $("otp").value = "";
+    $("confirmPassword").value = "";
+    $("consent").checked = false;
+  }
+  setReveal(false);
+  $("showPass").hidden = next === "verify";
+  $("authHint").textContent = next === "login" ? "Sign in with your email and password." :
+    next === "verify" ? "Enter the latest six-digit code. Check Spam if it’s missing." :
+    "We’ll email you a code to verify your new account.";
+  $("password").minLength = next === "login" ? 1 : 10;
+  $("password").placeholder = next === "login" ? "Enter your password" : "At least 10 characters";
+  $("password").disabled = next === "verify";
+  $("confirmPassword").disabled = next !== "send-code";
   const verifying = mode === "verify";
   const creating = mode === "send-code";
   $("authTitle").textContent = verifying
     ? "Verify your email"
     : creating
       ? "Create an account"
-      : "Sign in";
+      : "Welcome back";
   $("go").textContent = verifying
     ? "Verify and continue"
     : creating
@@ -163,6 +190,7 @@ async function submitAuth(action) {
     $("password").value !== $("confirmPassword").value
   )
     return note("Passwords must match.", "error");
+  if ($("go").disabled) return;
   const body = {
     email: $("loginEmail").value.trim(),
     password: $("password").value,
@@ -170,10 +198,25 @@ async function submitAuth(action) {
   };
   if (action === "verify")
     Object.assign(body, { challenge, code: $("otp").value });
+  const previous = $("go").textContent;
+  const from = mode;
   $("go").disabled = $("switch").disabled = $("resend").disabled = true;
+  $("go").textContent = action === "login" ? "Signing in…" : action === "verify" ? "Verifying…" : "Sending code…";
+  $("auth").setAttribute("aria-busy", "true");
+  note("");
   try {
     const result = await api("auth/" + action, body);
-    if (action !== "send-code") return location.replace("/");
+    if (action !== "send-code") {
+      if (!result?.signed_in) throw Error("Sign-in failed. Try again.");
+      clearInterval(resendTimer);
+      resendTimer = null;
+      $("auth").reset();
+      showAuth("login");
+      history.replaceState({}, "", "/");
+      for (const key of Array.from(params.keys())) params.delete(key);
+      await startStudio(true);
+      return;
+    }
     challenge = result.challenge;
     showAuth("verify");
     note(
@@ -196,6 +239,8 @@ async function submitAuth(action) {
       }
     }, 1000);
   } finally {
+    $("auth").removeAttribute("aria-busy");
+    if (from === mode) $("go").textContent = previous;
     $("go").disabled = $("switch").disabled = false;
     $("resend").disabled = Boolean(resendTimer);
   }
@@ -209,4 +254,7 @@ showAuth("login");
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
-run(startStudio);
+$("go").disabled = $("switch").disabled = true;
+run(() => startStudio()).finally(() => {
+  $("go").disabled = $("switch").disabled = false;
+});

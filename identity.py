@@ -1,6 +1,6 @@
 """Email verification and Firebase Email/Password authentication."""
 
-import hashlib
+import logging
 import hmac
 import os
 import re
@@ -100,34 +100,48 @@ def consume(email, password, challenge, code):
         )
 
 
+def service_error(stage, reason):
+    # Log only fixed codes or exception class names. Never include request data.
+    logging.warning("Firebase auth stage=%s reason=%s", stage, reason)
+    raise HTTPException(503, "Sign-in service unavailable. Please try later or contact support.")
+
+
 def sign_in(email, password):
-    app = firebase()
     try:
+        app = firebase()
         response = httpx.post(
             "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword",
             params={"key": os.environ["FIREBASE_API_KEY"]},
             json={"email": email, "password": password, "returnSecureToken": True},
             timeout=15,
         )
-        if response.status_code == 400:
-            raise HTTPException(
-                403,
-                "Check your email and password. New users must verify their email first.",
-            )
+        if response.status_code >= 400:
+            err = response.json().get("error", {})
+            reason = str(err.get("message", "")).split(" : ")[0]
+            if reason in ("INVALID_PASSWORD", "EMAIL_NOT_FOUND", "INVALID_LOGIN_CREDENTIALS", "INVALID_EMAIL"):
+                raise HTTPException(403, "Email or password is incorrect. Try again.")
+            if reason == "USER_DISABLED":
+                raise HTTPException(403, "This account is disabled. Contact support.")
+            if response.status_code == 429 or reason.startswith("TOO_MANY_ATTEMPTS"):
+                raise HTTPException(429, "Too many sign-in attempts. Wait and try again.")
+            if reason in ("OPERATION_NOT_ALLOWED", "CONFIGURATION_NOT_FOUND", "API_KEY_INVALID", "PROJECT_NOT_FOUND"):
+                service_error("password", reason)
+            service_error("password", "HTTP_" + str(response.status_code))
         response.raise_for_status()
         claims = auth.verify_id_token(
-            response.json()["idToken"], app=app, check_revoked=True
+            response.json()["idToken"], app=app, check_revoked=True, clock_skew_seconds=5
         )
     except HTTPException:
         raise
-    except Exception:
-        raise HTTPException(
-            503, "Unable to verify login. Check Firebase server credentials."
-        )
+    except (auth.UserDisabledError, auth.RevokedIdTokenError):
+        raise HTTPException(403, "This sign-in is no longer valid. Contact support.") from None
+    except Exception as exc:
+        service_error("password-or-token", type(exc).__name__)
     if (
         claims.get("email", "").lower() != email
         or claims.get("email_verified") is not True
         or claims.get("firebase", {}).get("sign_in_provider") != "password"
+        or not claims.get("uid")
     ):
         raise HTTPException(403, "A verified email and password are required.")
     return claims["uid"]
@@ -142,10 +156,11 @@ def register(email, password):
         return sign_in(email, password)
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
+        logging.warning("Firebase auth stage=register reason=%s", type(exc).__name__)
         raise HTTPException(
             503,
-            "Account creation failed. Check Firebase credentials and password policy.",
+            "Could not finish registration. Try signing in if the account was created, or contact support.",
         )
 
 
@@ -158,11 +173,11 @@ def authenticate(action, body):
     if (
         len(email) > 254
         or not re.fullmatch(r"[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,63}", email)
-        or not 10 <= len(password) <= 128
+        or not (1 if action == "login" else 10) <= len(password) <= 128
         or "\0" in password
     ):
         raise HTTPException(
-            400, "Enter a valid email and a password of 10–128 characters."
+            400, "Enter a valid email and password." if action == "login" else "Enter a valid email and a password of 10–128 characters."
         )
     if action == "login":
         return email, sign_in(email, password)

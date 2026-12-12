@@ -12,24 +12,22 @@
   </head>
   <body>
     <section id="gate">
-      <div>
-        <small>✳ CRUXHUB STUDIO</small>
-        <h1>One post.<br />More places.</h1>
-        <p>
-          Manage each brand in its own workspace. Connect channels, schedule
-          posts and track delivery.
-        </p>
-        <div class="logos">
-          <i class="facebook">f</i><i class="instagram">◎</i
-          ><i class="youtube">▶</i>
+      <div class="auth-brand">
+        <strong class="studio-word"><span aria-hidden="true">✳</span> Cruxhub Studio</strong>
+        <div class="brand-copy">
+          <h1>One post.<br><em>More places.</em></h1>
+          <p>Plan, publish and track posts across your social accounts. Keep each brand in its own workspace.</p>
+          <div class="logos" aria-label="Supported channels">
+            <span><i class="facebook">f</i>Facebook</span>
+            <span><i class="instagram">◎</i>Instagram</span>
+            <span><i class="youtube">▶</i>YouTube</span>
+          </div>
         </div>
-        <p>
-          <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> ·
-          <a href="/delete-data">Data deletion</a>
-        </p>
       </div>
+      <div class="auth-panel">
       <form id="auth" class="card">
-        <h2 id="authTitle">Sign in</h2>
+        <h2 id="authTitle">Welcome back</h2>
+        <p id="authHint">Sign in with your email and password.</p>
         <label
           >Email<input
             id="loginEmail"
@@ -44,11 +42,12 @@
             id="password"
             type="password"
             required
-            minlength="10"
+            minlength="1"
             maxlength="128"
             autocomplete="current-password"
-            placeholder="At least 10 characters"
+            placeholder="Enter your password"
         /></label>
+        <button type="button" id="showPass" aria-pressed="false">Show password</button>
         <div id="signupFields" hidden>
           <label
             >Confirm password<input
@@ -78,6 +77,8 @@
         <button type="button" id="resend" hidden>Resend code</button>
         <button type="button" id="switch">Create an account</button>
       </form>
+      <div class="auth-links"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/delete-data">Data deletion</a></div>
+      </div>
     </section>
     <main hidden id="studio">
       <button id="menu" aria-label="Open navigation">☰</button>

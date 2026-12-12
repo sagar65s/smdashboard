@@ -177,7 +177,11 @@ attempts = defaultdict(list)
 
 
 def legacy_password(password, stored):
+    if not stored or not re.fullmatch(r"[a-fA-F0-9]+:[a-fA-F0-9]{128}", stored):
+        return False
     salt, _, _ = stored.partition(":")
+    if len(salt) % 2:
+        return False
     value = hashlib.scrypt(
         password.encode(), salt=bytes.fromhex(salt), n=32768, r=8, p=1, maxmem=67108864
     )
@@ -201,6 +205,7 @@ async def auth(action: str, r: Request):
     require(len(attempts[ip]) < 30, "Too many attempts. Wait a minute.", 429)
     attempts[ip].append(now)
     body = await json_object(r)
+    legacy = None
     if action in ("send-code", "verify") and isinstance(body.get("email"), str):
         with db() as c:
             legacy = c.execute(
@@ -220,19 +225,9 @@ async def auth(action: str, r: Request):
     if action == "send-code":
         return result
     email, firebase_uid = result
-    with db() as c:
-        old = c.execute(
-            "select * from users where email=? and firebase_uid is null", (email,)
-        ).fetchone()
-    if action == "login":
-        with db() as c:
-            enrolled = c.execute(
-                "select 1 from users where email=? and firebase_uid=?",
-                (email, firebase_uid),
-            ).fetchone()
-        require(
-            enrolled, "Choose Create an account to verify your Studio email first.", 403
-        )
+    # A verified Firebase account can outlive the SQLite installation.
+    # Restore only an empty, non-admin profile. Never link by email alone.
+    require(isinstance(firebase_uid, str) and firebase_uid, "Invalid identity.", 403)
     token = secrets.token_urlsafe(32)
     with db() as c:
         c.execute("begin immediate")
@@ -240,7 +235,12 @@ async def auth(action: str, r: Request):
         if row:
             require(not row["blocked"], "Account disabled.", 403)
             if row["firebase_uid"] is None:
-                require(old and old["id"] == row["id"], "Please sign in again.", 409)
+                require(
+                    action == "verify" and legacy and legacy["id"] == row["id"]
+                    and legacy["password"] == row["password"],
+                    "This older account needs a one-time upgrade. Use Create an account with your existing password.",
+                    409,
+                )
                 c.execute(
                     "update users set firebase_uid=?,password='' where id=?",
                     (firebase_uid, row["id"]),
@@ -268,7 +268,7 @@ async def auth(action: str, r: Request):
         c.execute(
             "insert into sessions values(?,?,?)", (digest(token), uid, now + 28800)
         )
-    res = JSONResponse({})
+    res = JSONResponse({"signed_in": True})
     res.set_cookie(
         "crux",
         token,
