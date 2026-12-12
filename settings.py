@@ -28,20 +28,19 @@ def public_address():
 
 
 origin = (
-    get("PUBLIC_BASE_URL") or get("RENDER_EXTERNAL_URL") or "http://127.0.0.1:8000"
-).rstrip("/")
+    get("PUBLIC_BASE_URL") or get("RENDER_EXTERNAL_URL") or ""
+).strip().rstrip("/")
 url = urlsplit(origin)
 if (
     not url.hostname
     or url.path
     or url.query
     or url.fragment
-    or url.username
-    or url.scheme not in ("http", "https")
-    or (url.scheme == "http" and url.hostname not in ("127.0.0.1", "localhost"))
+    or "@" in url.netloc
+    or not public_address()
 ):
-    raise RuntimeError("Use an HTTPS origin without path in live mode")
-folder = Path(get("CRUX_DATA", ROOT / "data")) / "live"
+    raise RuntimeError("Set PUBLIC_BASE_URL to the public Render HTTPS URL without a path.")
+folder = Path(get("CRUX_DATA") or ROOT / "data") / "live"
 folder.mkdir(parents=True, exist_ok=True)
 key = folder / "vault.key"
 if not key.exists():
@@ -82,10 +81,6 @@ class Settings:
 
     def issues(self, p):
         problems = []
-        if not public_address():
-            problems.append(
-                "Set PUBLIC_BASE_URL to the public HTTPS origin, restart, then open that address."
-            )
         if get("DEMO_MODE", "false").lower() != "false":
             problems.append(
                 "Remove DEMO_MODE=true from the old .env. Simulated publishing was removed."
@@ -161,3 +156,12 @@ with db() as c:
     c.execute(
         "create table if not exists used_logins(hash text primary key, expires real)"
     )
+
+with db() as c:
+    c.execute("begin immediate")
+    if not c.execute("select 1 from sqlite_master where name='email_codes'").fetchone():
+        c.execute("""create table email_codes(email text primary key, challenge text unique,
+            signature blob, created real, remaining integer)""")
+        c.execute("create table email_sends(email text, sent real)")
+        c.execute("delete from sessions")
+        c.execute("delete from oauth")

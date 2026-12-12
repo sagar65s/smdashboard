@@ -180,7 +180,7 @@ async function run(fn, button) {
   } catch (e) {
     note(
       e instanceof TypeError
-        ? "Could not reach Cruxhub. Check the server and tunnel, then retry."
+        ? "Could not reach Cruxhub. Check the server and network, then retry."
         : e.message,
       "error",
     );

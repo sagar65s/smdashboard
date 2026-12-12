@@ -70,7 +70,7 @@ async def prepare_reel(source: Path, destination: Path):
         )
     except (OSError, RuntimeError) as exc:
         raise ProviderError(
-            message="Instagram video encoder is unavailable. Run START_HTTPS.bat to install the project dependencies, then retry."
+            message="Instagram video encoder is unavailable. Check the imageio-ffmpeg installation in Render build logs."
         ) from exc
 
     try:

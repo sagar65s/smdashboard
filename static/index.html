@@ -29,55 +29,54 @@
         </p>
       </div>
       <form id="auth" class="card">
-        <h2>Sign in or create an account</h2>
+        <h2 id="authTitle">Sign in</h2>
         <label
-          >Mobile number with country code<input
+          >Email<input
+            id="loginEmail"
+            type="email"
             required
-            id="phone"
-            type="tel"
-            autocomplete="tel"
-            placeholder="+91 98765 43210"
+            maxlength="254"
+            autocomplete="username"
+            placeholder="you@example.com"
         /></label>
-        <details id="legacy">
-          <summary>Link my old Studio login</summary>
-          <p>
-            Use this on your first phone sign-in to keep your existing posts and
-            accounts.
-          </p>
+        <label
+          >Password<input
+            id="password"
+            type="password"
+            required
+            minlength="10"
+            maxlength="128"
+            autocomplete="current-password"
+            placeholder="At least 10 characters"
+        /></label>
+        <div id="signupFields" hidden>
           <label
-            >Previous email<input
-              id="oldEmail"
-              type="email"
-              autocomplete="username"
-          /></label>
-          <label
-            >Previous password<input
-              id="oldPassword"
+            >Confirm password<input
+              id="confirmPassword"
               type="password"
-              autocomplete="current-password"
+              autocomplete="new-password"
+              maxlength="128"
           /></label>
-        </details>
-        <label class="consent"
-          ><input type="checkbox" required id="consent" /> I accept the
-          <a href="/terms" target="_blank" rel="noopener">Terms</a> and
-          <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
-          and agree to Google processing my number for SMS verification and
-          abuse prevention. Carrier rates may apply.</label
-        >
-        <div id="captcha"></div>
-        <label hidden id="codeBox"
-          >SMS verification code<input
+          <label class="consent"
+            ><input type="checkbox" id="consent" /> I agree to the
+            <a href="/terms" target="_blank" rel="noopener">Terms</a> and
+            <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a
+            >.</label
+          >
+        </div>
+        <label id="codeBox" hidden
+          >Email verification code<input
             id="otp"
             inputmode="numeric"
             pattern="[0-9]{6}"
             maxlength="6"
             autocomplete="one-time-code"
+            placeholder="6 digits"
         /></label>
         <p id="auth-message" class="inline-message" hidden role="status"></p>
-        <button class="primary" id="go" disabled>Send OTP</button>
-        <button type="button" id="retryOtp" hidden>
-          Change number or resend
-        </button>
+        <button class="primary" id="go">Sign in</button>
+        <button type="button" id="resend" hidden>Resend code</button>
+        <button type="button" id="switch">Create an account</button>
       </form>
     </section>
     <main hidden id="studio">

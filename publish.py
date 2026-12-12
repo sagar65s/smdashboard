@@ -170,7 +170,7 @@ async def publish_instagram(api, base, headers, proof, path, caption):
                 raise ProviderError(message="Public media response was empty.")
     except httpx.HTTPError as exc:
         raise ProviderError(
-            message="Cannot reach Instagram media URL. Check HTTPS, tunnel, certificate and /fetch/ route."
+            message="Cannot reach Instagram media URL. Check HTTPS, public hostname, certificate and /fetch/ route."
         ) from exc
     fields = (
         {"video_url": link, "media_type": "REELS"} if video else {"image_url": link}

@@ -4,7 +4,7 @@ import base64
 import hashlib
 import hmac
 import os
-from identity import verify_phone, web_config
+from identity import authenticate
 import io
 import json
 import math
@@ -91,7 +91,7 @@ async def security(req: Request, call_next):
             "Cache-Control": "no-store",
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; media-src 'self' blob:; img-src 'self' blob: data: https://www.gstatic.com https://www.google.com; script-src 'self' https://www.gstatic.com https://www.google.com/recaptcha/ https://www.recaptcha.net/recaptcha/ https://apis.google.com; connect-src 'self' https://*.googleapis.com https://www.google.com https://www.gstatic.com https://*.recaptcha.net https://*.firebaseapp.com; frame-src https://www.google.com https://recaptcha.google.com https://www.recaptcha.net https://*.firebaseapp.com; style-src 'self' 'unsafe-inline'; form-action 'self'",
+            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; media-src 'self' blob:; img-src 'self' blob: data:; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'",
         }
     )
     return res
@@ -131,11 +131,6 @@ def workspace(r, wid=None):
         ).fetchone()
     require(row, "Choose one of your workspaces first.", 403)
     return row
-
-
-@app.get("/auth/config")
-def firebase_config():
-    return web_config()
 
 
 @app.get("/workspaces")
@@ -198,69 +193,76 @@ async def auth(action: str, r: Request):
         res = JSONResponse({})
         res.delete_cookie("crux")
         return res
-    require(action == "firebase", "Use phone verification.", 403)
-    require(int(r.headers["content-length"]) < 12000, "Invalid login request")
+    require(action in ("send-code", "verify", "login"), "Use email sign-in.", 403)
+    require(int(r.headers["content-length"]) < 4096, "Invalid login request")
     now = time.time()
     ip = r.client.host if r.client else "unknown"
     attempts[ip] = [t for t in attempts[ip] if now - t < 60]
     require(len(attempts[ip]) < 30, "Too many attempts. Wait a minute.", 429)
     attempts[ip].append(now)
     body = await json_object(r)
-    proof = body.get("token")
-    require(
-        isinstance(proof, str) and proof and body.get("accepted") is True,
-        "Verify your phone and accept the terms.",
-    )
-    firebase_uid, phone = await asyncio.to_thread(verify_phone, proof)
-    legacy = str(body.get("email", "")).strip().lower()
-    if legacy:
+    if action in ("send-code", "verify") and isinstance(body.get("email"), str):
         with db() as c:
-            old = c.execute(
-                "select * from users where email=? and firebase_uid is null and blocked=0",
-                (legacy,),
+            legacy = c.execute(
+                "select * from users where email=? and firebase_uid is null",
+                (body["email"].strip().lower(),),
+            ).fetchone()
+        if legacy:
+            require(
+                isinstance(body.get("password"), str)
+                and await asyncio.to_thread(
+                    legacy_password, body["password"], legacy["password"]
+                ),
+                "Use your previous Studio password to keep your workspace.",
+                403,
+            )
+    result = await asyncio.to_thread(authenticate, action, body)
+    if action == "send-code":
+        return result
+    email, firebase_uid = result
+    with db() as c:
+        old = c.execute(
+            "select * from users where email=? and firebase_uid is null", (email,)
+        ).fetchone()
+    if action == "login":
+        with db() as c:
+            enrolled = c.execute(
+                "select 1 from users where email=? and firebase_uid=?",
+                (email, firebase_uid),
             ).fetchone()
         require(
-            old
-            and await asyncio.to_thread(
-                legacy_password, str(body.get("password", "")), old["password"]
-            ),
-            "Check your previous login details or sign in without linking.",
-            403,
+            enrolled, "Choose Create an account to verify your Studio email first.", 403
         )
     token = secrets.token_urlsafe(32)
     with db() as c:
         c.execute("begin immediate")
-        c.execute("delete from used_logins where expires<?", (now,))
-        require(
-            c.execute(
-                "insert or ignore into used_logins values(?,?)",
-                (digest(proof), now + 600),
-            ).rowcount,
-            "Request a fresh OTP.",
-            403,
-        )
-        row = c.execute(
-            "select * from users where firebase_uid=?", (firebase_uid,)
-        ).fetchone()
-        if legacy:
-            require(not row, "This phone already has an account.", 409)
-            require(
-                c.execute(
-                    """update users set firebase_uid=?,password=''
-                    where id=? and firebase_uid is null and blocked=0""",
-                    (firebase_uid, old["id"]),
-                ).rowcount,
-                "Account already linked.",
-                409,
-            )
-            uid = old["id"]
-        elif row:
+        row = c.execute("select * from users where email=?", (email,)).fetchone()
+        if row:
             require(not row["blocked"], "Account disabled.", 403)
+            if row["firebase_uid"] is None:
+                require(old and old["id"] == row["id"], "Please sign in again.", 409)
+                c.execute(
+                    "update users set firebase_uid=?,password='' where id=?",
+                    (firebase_uid, row["id"]),
+                )
+            else:
+                require(
+                    row["firebase_uid"] == firebase_uid,
+                    "Account identity mismatch. Contact support.",
+                    403,
+                )
             uid = row["id"]
         else:
+            require(
+                not c.execute(
+                    "select 1 from users where firebase_uid=?", (firebase_uid,)
+                ).fetchone(),
+                "Contact support to migrate your existing identity.",
+                409,
+            )
             uid = c.execute(
                 "insert into users(email,password,firebase_uid) values(?,'',?)",
-                (phone, firebase_uid),
+                (email, firebase_uid),
             ).lastrowid
         c.execute("delete from sessions where expires<? or sid=?", (now, sid(r)))
         c.execute(
@@ -272,7 +274,7 @@ async def auth(action: str, r: Request):
         token,
         httponly=True,
         samesite="lax",
-        secure=origin.startswith("https:"),
+        secure=True,
         max_age=28800,
     )
     return res
@@ -318,9 +320,7 @@ def state(r: Request):
                 issues=cfg.issues(p),
                 client_id=cfg.oauth_credentials(p)[0] or "",
                 config_id=getattr(cfg, p + "_config", None) or "",
-                callback=cfg.callback(p)
-                if origin.startswith("https://")
-                else "Set HTTPS first",
+                callback=cfg.callback(p),
             )
             for p in cfg.credentials
         },

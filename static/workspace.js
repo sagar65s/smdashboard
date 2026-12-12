@@ -118,84 +118,94 @@ async function startStudio() {
   }
   history.replaceState({}, "", "/?workspace=" + workspaceId);
 }
-let confirmation;
-let firebaseAuth;
-let sdk;
-let captcha;
-async function loadPhoneAuth() {
-  const config = await api("auth/config");
-  if (!config || !Object.values(config).every(Boolean)) {
-    throw Error(
-      "Phone sign-in needs Firebase setup. Contact the Studio administrator.",
-    );
-  }
-  const base = "https://www.gstatic.com/firebasejs/11.10.0/";
-  const app = await import(base + "firebase-app.js");
-  sdk = await import(base + "firebase-auth.js");
-  firebaseAuth = sdk.initializeAuth(app.initializeApp(config), {
-    persistence: sdk.inMemoryPersistence,
-  });
-  captcha = new sdk.RecaptchaVerifier(firebaseAuth, "captcha", {
-    size: "invisible",
-  });
+let mode = "login";
+let challenge;
+let resendTimer;
+
+function showAuth(next) {
+  mode = next;
+  const verifying = mode === "verify";
+  const creating = mode === "send-code";
+  $("authTitle").textContent = verifying
+    ? "Verify your email"
+    : creating
+      ? "Create an account"
+      : "Sign in";
+  $("go").textContent = verifying
+    ? "Verify and continue"
+    : creating
+      ? "Send email OTP"
+      : "Sign in";
+  $("switch").textContent = verifying
+    ? "Edit email or password"
+    : creating
+      ? "Back to sign in"
+      : "Create an account";
+  $("signupFields").hidden = !creating;
+  $("consent").required = $("confirmPassword").required = creating;
+  $("loginEmail").readOnly = verifying;
+  $("password").parentElement.hidden = verifying;
+  $("password").autocomplete =
+    mode === "login" ? "current-password" : "new-password";
+  $("codeBox").hidden = $("resend").hidden = !verifying;
+  $("otp").disabled = !verifying;
+  $("otp").required = verifying;
+  $("otp").value = "";
+  note("");
+  if (verifying) $("otp").focus();
 }
-$("retryOtp").onclick = () => location.reload();
+
+$("switch").onclick = () =>
+  showAuth(mode === "send-code" ? "login" : "send-code");
+async function submitAuth(action) {
+  if (
+    action === "send-code" &&
+    $("password").value !== $("confirmPassword").value
+  )
+    return note("Passwords must match.", "error");
+  const body = {
+    email: $("loginEmail").value.trim(),
+    password: $("password").value,
+    accepted: $("consent").checked,
+  };
+  if (action === "verify")
+    Object.assign(body, { challenge, code: $("otp").value });
+  $("go").disabled = $("switch").disabled = $("resend").disabled = true;
+  try {
+    const result = await api("auth/" + action, body);
+    if (action !== "send-code") return location.replace("/");
+    challenge = result.challenge;
+    showAuth("verify");
+    note(
+      "Check " +
+        body.email +
+        " for a six-digit code. It expires in 10 minutes.",
+    );
+    clearInterval(resendTimer);
+    let seconds = 60;
+    $("resend").textContent = "Resend in 60s";
+    resendTimer = setInterval(() => {
+      seconds--;
+      $("resend").textContent = seconds
+        ? "Resend in " + seconds + "s"
+        : "Resend code";
+      if (!seconds) {
+        clearInterval(resendTimer);
+        resendTimer = null;
+        $("resend").disabled = false;
+      }
+    }, 1000);
+  } finally {
+    $("go").disabled = $("switch").disabled = false;
+    $("resend").disabled = Boolean(resendTimer);
+  }
+}
+$("resend").onclick = () => run(() => submitAuth("send-code"));
 $("auth").onsubmit = (e) => {
   e.preventDefault();
-  run(async () => {
-    if (!confirmation) {
-      const phone = $("phone").value.replace(/[\s()-]/g, "");
-      if (!/^\+[1-9]\d{7,14}$/.test(phone))
-        throw Error(
-          "Include the country code, for example +91 followed by your number.",
-        );
-      if (!captcha) await loadPhoneAuth();
-      try {
-        confirmation = await sdk.signInWithPhoneNumber(
-          firebaseAuth,
-          phone,
-          captcha,
-        );
-      } catch (error) {
-        captcha.clear();
-        captcha = new sdk.RecaptchaVerifier(firebaseAuth, "captcha", {
-          size: "invisible",
-        });
-        throw Error(
-          "SMS could not be sent. Check the number and try again. " +
-            (error.code || ""),
-        );
-      }
-      $("phone").readOnly = true;
-      $("codeBox").hidden = $("retryOtp").hidden = false;
-      $("otp").required = true;
-      $("go").textContent = "Verify and continue";
-      $("otp").focus();
-      note("Enter the six digits sent by SMS.");
-      return;
-    }
-    const body = { accepted: $("consent").checked };
-    if ($("legacy").open) {
-      body.email = $("oldEmail").value.trim();
-      body.password = $("oldPassword").value;
-      if (!body.email || !body.password)
-        throw Error("Enter your old login or close the linking section.");
-    }
-    try {
-      const result =
-        firebaseAuth.currentUser ||
-        (await confirmation.confirm($("otp").value)).user;
-      body.token = await result.getIdToken();
-    } catch (error) {
-      throw Error(
-        "Check the SMS code or request another. " + (error.code || ""),
-      );
-    }
-    await api("auth/firebase", body);
-    location.replace("/");
-  }, $("go"));
+  run(() => submitAuth(mode));
 };
-$("go").disabled = false;
+showAuth("login");
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
