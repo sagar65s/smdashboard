@@ -3,12 +3,28 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Cruxhub • Social studio</title>
+    <meta name="google-site-verification" content="oeW7Gv5_p6fk2oVRiINXd_9A21Xq9vsAntwllBwZ-IQ" />
+    <title>Cruxhub Studio</title>
+    <meta name="description" content="Plan, schedule and publish social posts and YouTube videos from separate brand workspaces in Cruxhub Studio." />
     <link rel="stylesheet" href="/static/site.css" />
     <script defer src="/static/image-editor.js"></script>
     <script defer src="/static/site.js"></script>
     <link rel="stylesheet" href="/static/workspace.css" />
     <script defer src="/static/workspace.js"></script>
+    <style>
+      #gate .auth-brand {gap:36px}
+      #gate .brand-copy .access-copy {font-size:14px;color:#f3f1ff;line-height:1.5;margin:18px 0 0;padding-top:16px;border-top:1px solid #ffffff40}
+      #gate .logos {margin-top:20px}
+      #gate .auth-links {flex-wrap:wrap;gap:12px 18px}
+      @media(max-width:780px){
+        #gate .auth-brand {gap:12px}
+        #gate .brand-copy {display:block}
+        #gate .brand-copy h1,#gate .brand-copy .logos {display:none}
+        #gate .brand-copy p,#gate .brand-copy .access-copy {font-size:13px;line-height:1.5;margin:0}
+        #gate .brand-copy .access-copy {margin-top:10px;padding-top:10px}
+      }
+    </style>
+    <noscript><style>#boot,#auth {display:none!important} body #gate[hidden]{display:grid!important}</style></noscript>
   </head>
   <body>
     <div id="boot" role="status">
@@ -21,7 +37,8 @@
         <strong class="studio-word"><span aria-hidden="true">✳</span> Cruxhub Studio</strong>
         <div class="brand-copy">
           <h1>One post.<br><em>More places.</em></h1>
-          <p>Plan, publish and track posts across your social accounts. Keep each brand in its own workspace.</p>
+          <p>Cruxhub Studio helps you draft, schedule and publish social posts. Keep each brand’s accounts and media in a separate workspace.</p>
+          <p class="access-copy"><strong>YouTube access</strong> · With your permission, Cruxhub Studio reads your channel details and video statistics and uploads videos you choose to publish or schedule.</p>
           <div class="logos" aria-label="Supported channels">
             <span><i class="facebook">f</i>Facebook</span>
             <span><i class="instagram">◎</i>Instagram</span>
@@ -79,7 +96,8 @@
         </div>
         <button type="button" id="switch">Create an account</button>
       </form>
-      <div class="auth-links"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/delete-data">Data deletion</a></div>
+      <noscript>Enable JavaScript to sign in.</noscript>
+      <div class="auth-links"><a href="/terms">Terms of Service</a><a href="/privacy">Privacy Policy</a><a href="/delete-data">Data deletion</a></div>
       </div>
     </section>
     <main hidden id="studio">
