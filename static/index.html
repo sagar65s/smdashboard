@@ -71,18 +71,12 @@
             >.</label
           >
         </div>
-        <label id="codeBox" hidden
-          >Email verification code<input
-            id="otp"
-            inputmode="numeric"
-            pattern="[0-9]{6}"
-            maxlength="6"
-            autocomplete="one-time-code"
-            placeholder="6 digits"
-        /></label>
         <p id="auth-message" class="inline-message" hidden role="status"></p>
         <button class="primary" id="go">Sign in</button>
-        <button type="button" id="resend" hidden>Resend code</button>
+        <div id="loginHelp">
+          <button type="button" id="forgot">Forgot password?</button>
+          <button type="button" id="resend">Resend verification link</button>
+        </div>
         <button type="button" id="switch">Create an account</button>
       </form>
       <div class="auth-links"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/delete-data">Data deletion</a></div>

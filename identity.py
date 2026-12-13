@@ -1,22 +1,15 @@
-"""Email verification and Firebase Email/Password authentication."""
+"""Firebase manages passwords, verification links and password resets."""
 
 import logging
-import hmac
 import os
 import re
-import secrets
 import threading
-import time
-
 import httpx
 from fastapi import HTTPException
 from firebase_admin import auth, get_app, initialize_app
-
-from gmail_mailer import send_email
-from settings import db, key
+from settings import origin
 
 _lock = threading.Lock()
-_otp_key = hmac.digest(key, b"studio-registration-v1", "sha256")
 
 
 def firebase():
@@ -34,164 +27,182 @@ def firebase():
             return initialize_app(options={"projectId": project, "httpTimeout": 12})
 
 
-def signature(challenge, email, password, code):
-    payload = "\0".join([challenge, email, password, code]).encode()
-    return hmac.digest(_otp_key, payload, "sha256")
-
-
-def issue(email, password):
-    code = f"{secrets.randbelow(1000000):06d}"
-    challenge = secrets.token_urlsafe(32)
-    send_email(email, code)
-    now = time.time()
-    with db() as c:
-        c.serialize()
-        c.execute("delete from email_codes where created<=?", (now - 600,))
-        c.execute(
-            "insert into email_codes values(?,?,?,?,5) on conflict(email) do update set challenge=excluded.challenge, signature=excluded.signature, created=excluded.created, remaining=5",
-            (email, challenge, signature(challenge, email, password, code), now),
-        )
-    return challenge
-
-
-def consume(email, password, challenge, code):
-    valid = False
-    with db() as c:
-        c.serialize()
-        row = c.execute(
-            "select * from email_codes where email=? and challenge=? and created>?",
-            (email, challenge, time.time() - 600),
-        ).fetchone()
-        if row:
-            valid = hmac.compare_digest(
-                row["signature"], signature(challenge, email, password, code)
-            )
-            if valid or row["remaining"] <= 1:
-                c.execute("delete from email_codes where email=?", (email,))
-            else:
-                c.execute(
-                    "update email_codes set remaining=remaining-1 where email=?",
-                    (email,),
-                )
-    if not valid:
-        raise HTTPException(
-            403, "Incorrect or expired code. Request a new one after five attempts."
-        )
-
-
-def service_error(stage, reason):
-    # Log only fixed codes or exception class names. Never include request data.
+def unavailable(stage, reason):
     logging.warning("Firebase auth stage=%s reason=%s", stage, reason)
+    if stage == "sendOobCode":
+        raise HTTPException(
+            503,
+            "Could not confirm email delivery. Check your inbox and Spam. If needed, request another link.",
+        )
     raise HTTPException(
         503, "Sign-in service unavailable. Please try later or contact support."
     )
 
 
-def sign_in(email, password):
+def request(method, **payload):
+    firebase()
     try:
-        app = firebase()
         response = httpx.post(
-            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword",
-            params={"key": os.environ["FIREBASE_API_KEY"]},
-            json={"email": email, "password": password, "returnSecureToken": True},
+            "https://identitytoolkit.googleapis.com/v1/accounts:" + method,
+            params={"key": os.environ["FIREBASE_API_KEY"].strip()},
+            json=payload,
             timeout=15,
+            follow_redirects=False,
         )
-        if response.status_code >= 400:
-            err = response.json().get("error", {})
-            reason = str(err.get("message", "")).split(" : ")[0]
-            if reason in (
-                "INVALID_PASSWORD",
-                "EMAIL_NOT_FOUND",
-                "INVALID_LOGIN_CREDENTIALS",
-                "INVALID_EMAIL",
-            ):
-                raise HTTPException(403, "Email or password is incorrect. Try again.")
-            if reason == "USER_DISABLED":
-                raise HTTPException(403, "This account is disabled. Contact support.")
-            if response.status_code == 429 or reason.startswith("TOO_MANY_ATTEMPTS"):
-                raise HTTPException(
-                    429, "Too many sign-in attempts. Wait and try again."
-                )
-            if reason in (
-                "OPERATION_NOT_ALLOWED",
-                "CONFIGURATION_NOT_FOUND",
-                "API_KEY_INVALID",
-                "PROJECT_NOT_FOUND",
-            ):
-                service_error("password", reason)
-            service_error("password", "HTTP_" + str(response.status_code))
-        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError()
+    except (httpx.HTTPError, ValueError) as e:
+        unavailable(method, type(e).__name__)
+    if response.is_success and "error" not in data:
+        return data
+    err = data.get("error")
+    reason = str(err.get("message", "") if isinstance(err, dict) else "").split(" : ")[
+        0
+    ]
+    if response.status_code == 429 or reason.startswith(
+        ("TOO_MANY_ATTEMPTS", "QUOTA_EXCEEDED")
+    ):
+        raise HTTPException(
+            429, "Firebase has temporarily limited requests. Wait before trying again."
+        )
+    if method == "signUp" and reason == "EMAIL_EXISTS":
+        raise HTTPException(
+            409,
+            "Account already registered. Sign in or choose Resend verification link.",
+        )
+    if reason == "EMAIL_NOT_FOUND" and payload.get("requestType") == "PASSWORD_RESET":
+        return {}
+    if reason in (
+        "INVALID_PASSWORD",
+        "EMAIL_NOT_FOUND",
+        "INVALID_LOGIN_CREDENTIALS",
+        "INVALID_EMAIL",
+    ):
+        raise HTTPException(403, "Email or password is incorrect. Try again.")
+    if reason == "USER_DISABLED":
+        raise HTTPException(403, "This account is disabled. Contact support.")
+    if reason in ("WEAK_PASSWORD", "PASSWORD_DOES_NOT_MEET_REQUIREMENTS"):
+        raise HTTPException(
+            400,
+            "Use a stronger password with upper and lower case letters, numbers and symbols.",
+        )
+    if reason in (
+        "UNAUTHORIZED_DOMAIN",
+        "INVALID_CONTINUE_URI",
+        "INVALID_CONTINUE_URL",
+        "UNAUTHORIZED_CONTINUE_URI",
+    ):
+        logging.warning(
+            "Firebase email link needs an authorized domain for PUBLIC_BASE_URL"
+        )
+        raise HTTPException(
+            503,
+            "Email links need setup. Ask the administrator to add the Studio hostname to Firebase Authorized domains.",
+        )
+    allowed = {
+        "OPERATION_NOT_ALLOWED",
+        "CONFIGURATION_NOT_FOUND",
+        "API_KEY_INVALID",
+        "PROJECT_NOT_FOUND",
+        "INVALID_ID_TOKEN",
+        "INVALID_REQ_TYPE",
+        "INVALID_API_KEY",
+        "EMAIL_NOT_ALLOWED",
+        "ADMIN_ONLY_OPERATION",
+    }
+    unavailable(
+        method, reason if reason in allowed else "HTTP_" + str(response.status_code)
+    )
+
+
+def credentials(email, password, create=False):
+    result = request(
+        "signUp" if create else "signInWithPassword",
+        email=email,
+        password=password,
+        returnSecureToken=True,
+    )
+    try:
+        token = result["idToken"]
         claims = auth.verify_id_token(
-            response.json()["idToken"],
-            app=app,
-            check_revoked=True,
-            clock_skew_seconds=5,
+            token, app=firebase(), check_revoked=True, clock_skew_seconds=5
         )
-    except HTTPException:
-        raise
     except (auth.UserDisabledError, auth.RevokedIdTokenError):
         raise HTTPException(
             403, "This sign-in is no longer valid. Contact support."
         ) from None
-    except Exception as exc:
-        service_error("password-or-token", type(exc).__name__)
+    except Exception as e:
+        unavailable("verify-token", type(e).__name__)
     if (
         claims.get("email", "").lower() != email
-        or claims.get("email_verified") is not True
         or claims.get("firebase", {}).get("sign_in_provider") != "password"
         or not claims.get("uid")
     ):
-        raise HTTPException(403, "A verified email and password are required.")
-    return claims["uid"]
+        raise HTTPException(403, "Use the email and password for this account.")
+    return token, claims
 
 
-def register(email, password):
-    try:
-        return auth.create_user(
-            email=email, password=password, email_verified=True, app=firebase()
-        ).uid
-    except auth.EmailAlreadyExistsError:
-        return sign_in(email, password)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logging.warning("Firebase auth stage=register reason=%s", type(exc).__name__)
+def sign_in(email, password):
+    _, claims = credentials(email, password)
+    if claims.get("email_verified") is not True:
         raise HTTPException(
-            503,
-            "Could not finish registration. Try signing in if the account was created, or contact support.",
+            403,
+            "Open the Firebase verification link in your email first. Check Spam or choose Resend verification link.",
         )
+    return claims["uid"]
 
 
 def authenticate(action, body):
     email = body.get("email")
-    password = body.get("password")
-    if not isinstance(email, str) or not isinstance(password, str):
-        raise HTTPException(400, "Enter your email and password.")
+    if not isinstance(email, str):
+        raise HTTPException(400, "Enter your email address.")
     email = email.strip().lower()
+    if len(email) > 254 or not re.fullmatch(
+        r"[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,63}", email
+    ):
+        raise HTTPException(400, "Enter a valid email address.")
+    if action == "reset":
+        request(
+            "sendOobCode",
+            requestType="PASSWORD_RESET",
+            email=email,
+            continueUrl=origin + "/",
+        )
+        return {
+            "message": "If the account exists, check your email for the password reset link."
+        }
+    password = body.get("password")
     if (
-        len(email) > 254
-        or not re.fullmatch(r"[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,63}", email)
-        or not (1 if action == "login" else 10) <= len(password) <= 128
+        not isinstance(password, str)
+        or not (10 if action == "register" else 1) <= len(password) <= 128
         or "\0" in password
     ):
         raise HTTPException(
             400,
-            "Enter a valid email and password."
-            if action == "login"
-            else "Enter a valid email and a password of 10–128 characters.",
+            "Use 10–128 characters for a new password."
+            if action == "register"
+            else "Enter your password.",
         )
     if action == "login":
         return email, sign_in(email, password)
-    if body.get("accepted") is not True:
+    if action not in ("register", "resend"):
+        raise HTTPException(403, "Invalid sign-in request.")
+    if action == "register" and body.get("accepted") is not True:
         raise HTTPException(400, "Accept the terms and privacy policy.")
-    if action == "send-code":
-        return {"challenge": issue(email, password)}
-    challenge, code = body.get("challenge"), body.get("code")
-    if (
-        not isinstance(challenge, str)
-        or not isinstance(code, str)
-        or not re.fullmatch("[0-9]{6}", code)
-    ):
-        raise HTTPException(400, "Enter the six digits from your email.")
-    consume(email, password, challenge, code)
-    return email, register(email, password)
+    token, claims = credentials(email, password, create=action == "register")
+    if claims.get("email_verified") is True:
+        return {
+            "message": "Your email is already verified. Sign in with your password."
+        }
+    request(
+        "sendOobCode",
+        requestType="VERIFY_EMAIL",
+        idToken=token,
+        continueUrl=origin + "/",
+    )
+    return {
+        "message": "Open the verification link sent to "
+        + email
+        + ". Then return here and sign in. Check Spam if it’s missing."
+    }

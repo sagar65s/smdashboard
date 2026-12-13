@@ -167,8 +167,11 @@ background:var(--surface);box-shadow:var(--shadow);border-radius:0 28px 28px 0;m
 #auth #switch,#auth #showPass {background:transparent;color:var(--accent-text);border:0;}
 #auth #switch:hover,#auth #showPass:hover {text-decoration:underline}
 #auth input:focus {outline:2px solid #8572f0;outline-offset:2px}
-#auth #otp {letter-spacing:5px;font-size:21px;text-align:center}
-#auth #otp::placeholder {letter-spacing:normal;font-size:16px}
+#loginHelp {display:flex;justify-content:space-between;align-items:center;gap:6px 14px;flex-wrap:wrap;margin:8px 0}
+#auth #loginHelp button {width:auto;min-height:36px;padding:4px 0;background:transparent;color:var(--accent-text);border:0;font-size:13px}
+#auth #loginHelp button:hover {text-decoration:underline}
+#auth #switch {width:100%;margin-top:8px;border:1px solid var(--border)}
+#auth #auth-message {overflow-wrap:anywhere}
 #auth .primary {min-height:48px}
 .auth-links {display:flex;gap:18px;justify-content:center;margin-top:24px;font-size:12px}
 .auth-links a {color:var(--muted)}

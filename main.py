@@ -211,23 +211,24 @@ async def auth(action: str, r: Request):
         res = JSONResponse({})
         res.delete_cookie("crux")
         return res
-    require(action in ("send-code", "verify", "login"), "Use email sign-in.", 403)
+    require(
+        action in ("register", "resend", "login", "reset"), "Use email sign-in.", 403
+    )
     require(int(r.headers["content-length"]) < 4096, "Invalid login request")
     now = time.time()
-    if action != "send-code":
-        ip = r.client.host if r.client else "unknown"
-        attempts[ip] = [t for t in attempts[ip] if now - t < 60]
-        require(len(attempts[ip]) < 30, "Too many attempts. Wait a minute.", 429)
-        attempts[ip].append(now)
+    ip = r.client.host if r.client else "unknown"
+    attempts[ip] = [t for t in attempts[ip] if now - t < 60]
+    require(len(attempts[ip]) < 30, "Too many attempts. Wait a minute.", 429)
+    attempts[ip].append(now)
     body = await json_object(r)
     legacy = None
-    if action in ("send-code", "verify") and isinstance(body.get("email"), str):
+    if action in ("register", "login", "resend") and isinstance(body.get("email"), str):
         with db() as c:
             legacy = c.execute(
                 "select * from users where email=? and firebase_uid is null",
                 (body["email"].strip().lower(),),
             ).fetchone()
-        if legacy:
+        if legacy and action != "login":
             require(
                 isinstance(body.get("password"), str)
                 and await asyncio.to_thread(
@@ -237,7 +238,7 @@ async def auth(action: str, r: Request):
                 403,
             )
     result = await asyncio.to_thread(authenticate, action, body)
-    if action == "send-code":
+    if action != "login":
         return result
     email, firebase_uid = result
     # A verified Firebase account can outlive the SQLite installation.
@@ -251,11 +252,12 @@ async def auth(action: str, r: Request):
             require(not row["blocked"], "Account disabled.", 403)
             if row["firebase_uid"] is None:
                 require(
-                    action == "verify"
+                    action == "login"
                     and legacy
                     and legacy["id"] == row["id"]
-                    and legacy["password"] == row["password"],
-                    "This older account needs a one-time upgrade. Use Create an account with your existing password.",
+                    and legacy["password"] == row["password"]
+                    and legacy_password(body.get("password", ""), row["password"]),
+                    "Use your previous Studio password or contact support to upgrade your account.",
                     409,
                 )
                 c.execute(
