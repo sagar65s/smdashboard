@@ -61,8 +61,18 @@ def policy(r: Request):
     return HTMLResponse(html.replace("{{contact}}", contact))
 
 
+@app.get("/healthz")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/signup")
+@app.get("/login")
 @app.get("/")
-def home():
+def home(r: Request):
+    # Use a single origin for Firebase links, session cookies and OAuth state.
+    if r.headers.get("host", "").lower() != origin.split("://", 1)[1].lower():
+        return RedirectResponse(origin + r.url.path, status_code=302)
     return FileResponse(ROOT / "static" / "index.html")
 
 
@@ -74,6 +84,11 @@ async def security(req: Request, call_next):
         return JSONResponse(
             {"detail": "Open dashboard at configured PUBLIC_BASE_URL"}, 403
         )
+    if req.method == "POST" and req.url.path != "/posts" and (
+        not req.headers.get("content-length", "").isdigit()
+        or int(req.headers["content-length"]) > 8192
+    ):
+        return JSONResponse({"detail": "Request too large"}, 413)
     if req.method == "POST" and (
         not req.headers.get("content-length", "").isdigit()
         or int(req.headers["content-length"]) > 106000000
@@ -118,17 +133,28 @@ def sid(r):
 
 
 def owner(r):
+    require(r.cookies.get("crux"), "Please sign in", 401)
     with db() as c:
-        row = c.execute(
-            "select users.* from sessions join users on users.id=sessions.uid where sid=? and expires>? and blocked=0",
-            (sid(r), time.time()),
-        ).fetchone()
+        return session_user(c, r)
+
+
+def session_user(c, r):
+    # Anonymous page views should never require a round trip to Firestore.
+    require(r.cookies.get("crux"), "Please sign in", 401)
+    row = c.execute(
+        "select users.* from sessions join users on users.id=sessions.uid where sid=? and expires>? and blocked=0",
+        (sid(r), time.time()),
+    ).fetchone()
     require(row, "Please sign in", 401)
     return row
 
 
 def workspace(r, wid=None):
-    account = owner(r)
+    with db() as c:
+        return owned_workspace(c, r, session_user(c, r), wid)
+
+
+def owned_workspace(c, r, account, wid=None):
     if wid is None:
         wid = r.query_params.get("workspace")
     require(
@@ -137,19 +163,19 @@ def workspace(r, wid=None):
         403,
     )
     wid = int(wid)
-    with db() as c:
-        row = c.execute(
-            "select id,name from workspaces where id=? and owner=?",
-            (wid, account["id"]),
-        ).fetchone()
+    row = c.execute(
+        "select id,name from workspaces where id=? and owner=?",
+        (wid, account["id"]),
+    ).fetchone()
     require(row, "Choose one of your workspaces first.", 403)
     return row
 
 
 @app.get("/workspaces")
 def spaces(r: Request):
-    account = owner(r)
+    require(r.cookies.get("crux"), "Please sign in", 401)
     with db() as c:
+        account = session_user(c, r)
         return [
             dict(row)
             for row in c.execute(
@@ -217,17 +243,20 @@ async def auth(action: str, r: Request):
     require(int(r.headers["content-length"]) < 4096, "Invalid login request")
     now = time.time()
     ip = r.client.host if r.client else "unknown"
-    attempts[ip] = [t for t in attempts[ip] if now - t < 60]
-    require(len(attempts[ip]) < 30, "Too many attempts. Wait a minute.", 429)
-    attempts[ip].append(now)
+    if len(attempts) > 2048:
+        for address, stamps in list(attempts.items()):
+            if not stamps or now - stamps[-1] >= 60:
+                attempts.pop(address, None)
     body = await json_object(r)
+    # A shared office connection can serve many different people.
+    address = digest(str(body.get("email", "")).strip().lower())
+    for key, limit in ((ip, 120), ((ip, address), 15)):
+        attempts[key] = [t for t in attempts[key] if now - t < 60]
+        require(len(attempts[key]) < limit, "Too many attempts. Wait a minute.", 429)
+        attempts[key].append(now)
     legacy = None
     if action in ("register", "login", "resend") and isinstance(body.get("email"), str):
-        with db() as c:
-            legacy = c.execute(
-                "select * from users where email=? and firebase_uid is null",
-                (body["email"].strip().lower(),),
-            ).fetchone()
+        legacy = await asyncio.to_thread(find_legacy, body["email"].strip().lower())
         if legacy and action != "login":
             require(
                 isinstance(body.get("password"), str)
@@ -240,6 +269,16 @@ async def auth(action: str, r: Request):
     result = await asyncio.to_thread(authenticate, action, body)
     if action != "login":
         return result
+    return await asyncio.to_thread(start_session, r, body, legacy, result)
+
+
+def find_legacy(email):
+    with db() as c:
+        return c.execute("select * from users where email=? and firebase_uid is null", (email,)).fetchone()
+
+
+def start_session(r, body, legacy, result):
+    now = time.time()
     email, firebase_uid = result
     # A verified Firebase account can outlive the SQLite installation.
     # Restore only an empty, non-admin profile. Never link by email alone.
@@ -252,8 +291,7 @@ async def auth(action: str, r: Request):
             require(not row["blocked"], "Account disabled.", 403)
             if row["firebase_uid"] is None:
                 require(
-                    action == "login"
-                    and legacy
+                    legacy
                     and legacy["id"] == row["id"]
                     and legacy["password"] == row["password"]
                     and legacy_password(body.get("password", ""), row["password"]),
@@ -283,7 +321,14 @@ async def auth(action: str, r: Request):
                 "insert into users(email,password,firebase_uid) values(?,'',?) returning id",
                 (email, firebase_uid),
             ).fetchone()[0]
-        c.execute("delete from sessions where expires<? or sid=?", (now, sid(r)))
+            # Only for a brand new verified identity. Preserve existing/legacy workspaces.
+            if body.get("create_workspace") is True:
+                c.execute("insert into workspaces(owner,name) values(?,?)", (uid, "My workspace"))
+        c.execute("delete from oauth where sid=? or rowid in (select rowid from oauth where expires<? limit 50)", (sid(r), now))
+        c.execute("delete from sessions where sid=?", (sid(r),))
+        # Bound cleanup writes even after long periods of inactivity.
+        c.execute("delete from sessions where rowid in (select rowid from sessions where expires<? limit 50)", (now,))
+        c.execute("delete from notices where rowid in (select rowid from notices where substr(sid,1,64) not in (select sid from sessions) limit 50)")
         c.execute(
             "insert into sessions values(?,?,?)", (digest(token), uid, now + 28800)
         )
@@ -301,9 +346,9 @@ async def auth(action: str, r: Request):
 
 @app.get("/state")
 def state(r: Request):
-    u = owner(r)
-    uid = workspace(r)["id"]
     with db() as c:
+        u = session_user(c, r)
+        uid = owned_workspace(c, r, u)["id"]
         event = c.execute(
             "delete from notices where sid=? returning message", (sid(r) + str(uid),)
         ).fetchone()
@@ -345,7 +390,7 @@ def state(r: Request):
                 config_id=getattr(cfg, p + "_config", None) or "",
                 callback=cfg.callback(p),
             )
-            for p in cfg.credentials
+            for p in cfg.credentials if u["admin"]
         },
         notice=notice,
         users=users,
@@ -367,14 +412,18 @@ async def block(uid: int, r: Request):
     return {}
 
 
+def elsewhere(c, uid, p, remote):
+    # Each Studio user must supply their own grant. Never copy another user's token.
+    return c.execute(
+        """select 1 from accounts a join workspaces w on w.id=a.uid
+           where a.platform=? and a.remote=? and a.uid<>?
+           and w.owner=(select owner from workspaces where id=?)""",
+        (p, remote, uid, uid),
+    ).fetchone()
+
+
 def add(c, uid, p, remote, name, token):
-    require(
-        not c.execute(
-            "select 1 from accounts where platform=? and remote=? and uid<>?",
-            (p, remote, uid),
-        ).fetchone(),
-        "Account already connected elsewhere.",
-    )
+    require(not elsewhere(c, uid, p, remote), "Already linked to another of your workspaces.")
     c.execute(
         """insert into accounts(uid,platform,remote,name,token) values(?,?,?,?,?)
     on conflict(uid,platform,remote) do update set name=excluded.name,token=excluded.token""",
@@ -428,14 +477,13 @@ async def connect_channel(r: Request):
 
 @app.post("/connect/{p}")
 def connect(p: str, r: Request):
-    wid = workspace(r)["id"]
-    require(p in cfg.credentials)
+    require(p in cfg.credentials and p != "telegram")
     with db() as c:
-        c.serialize()
+        wid = owned_workspace(c, r, session_user(c, r))["id"]
         require(cfg.ready(p), " ".join(cfg.issues(p)))
         nonce = secrets.token_urlsafe(28)
         v = secrets.token_urlsafe(48)
-        c.execute("delete from oauth where expires<?", (time.time(),))
+        c.execute("delete from oauth where rowid in (select rowid from oauth where expires<? limit 50)", (time.time(),))
         c.execute(
             "insert into oauth values(?,?,?,?,?,?)",
             (digest(nonce), sid(r), p, v, time.time() + 600, wid),
@@ -474,16 +522,14 @@ def connection_notice(r: Request, platform: str, message: str):
 async def callback(
     p: str, r: Request, state: str = "", code: str = "", error: str = ""
 ):
-    owner(r)
     with db() as c:
+        user = session_user(c, r)
         saved = c.execute(
             "delete from oauth where state=? and sid=? and platform=? and expires>? returning verifier,workspace",
             (digest(state), sid(r), p, time.time()),
         ).fetchone()
-    require(
-        saved and p in cfg.credentials and cfg.ready(p), "Login expired. Start again."
-    )
-    u = workspace(r, saved["workspace"])
+        require(saved and p in cfg.credentials and cfg.ready(p), "Login expired. Start again.")
+        u = owned_workspace(c, r, user, saved["workspace"])
     r.state.workspace = u["id"]
 
     def back(result):
@@ -495,7 +541,11 @@ async def callback(
                 r,
                 p,
                 "Access was declined or blocked by the provider. "
-                "Check the app's test access and retry from Accounts.",
+                + {
+                    "youtube": "Check the selected Google account and permissions. The operator may need to complete Google OAuth review.",
+                    "linkedin": "Approve profile and posting access. The operator should check LinkedIn products.",
+                    "threads": "Check Threads permissions and app review status with the operator.",
+                }.get(p, "Check Page access and consent. The operator may need Meta App Review for external accounts."),
             )
             return back("failed")
         if error:
@@ -531,8 +581,15 @@ async def callback(
                     "Session expired.",
                     403,
                 )
-                for a in choices:
+                # A provider can return both previously linked and newly selected Pages.
+                available = [a for a in choices if not elsewhere(c, u["id"], p, a["id"])]
+                require(available, "These accounts are already linked to another of your workspaces.")
+                for a in available:
                     add(c, u["id"], p, a["id"], a["name"], token)
+                skipped = len(choices) - len(available)
+                if skipped:
+                    c.execute("insert into notices values(?,?) on conflict(sid) do update set message=excluded.message",
+                              (sid(r) + str(u["id"]), f"Connected or renewed {len(available)}. Skipped {skipped} already linked in your other workspaces."))
     except Exception as exc:
         reason = (
             exc.detail

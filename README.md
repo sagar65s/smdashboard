@@ -1,4 +1,6 @@
 # Cruxhub Studio — Firebase email login and workspaces
+Start with [Multi-user deployment and checks](MULTI_USER.md).
+
 
 ## Six channels on Render
 
@@ -44,7 +46,7 @@ Social credentials and media chunks are encrypted with the server key. Protect t
 
 ### Login checks
 
-- New account → open the Firebase verification link → sign in → create the first workspace. No code is sent during ordinary sign-in.
+- New account → open the Firebase verification link → sign in → open My workspace. No code is sent during ordinary sign-in.
 - Returning user → Sign in with the original email and password. An existing verified Firebase password identity can start with an empty Studio profile if the local record is gone. This deployment assumes a Firebase project dedicated to Studio. Existing mismatched IDs are never merged.
 - If the server reports a service error, search Render logs for `Firebase auth stage=`. For OPERATION_NOT_ALLOWED enable Email/Password. For API key errors match the web key, project ID and firebase-admin.json to the same Firebase project. Check the secret file path and server permissions. Never paste credentials into support messages.
 - If the browser cannot keep the session, enable first-party cookies and use the exact HTTPS address configured below. A new sign-in session lasts eight hours.
@@ -92,7 +94,7 @@ Start command
 
     python -m uvicorn main:app --host 0.0.0.0 --port "$PORT" --workers 1 --no-access-log
 
-Set Health Check Path to /. Use a single instance and one worker. Cloud Firestore stores the persistent records and encrypted media. Temporary files can be recreated. Keep .env out of Git. Set the environment variables using the dashboard. Remove stale PUBLIC_BASE_URL values. If PUBLIC_BASE_URL is unset and no .env is present, the app uses RENDER_EXTERNAL_URL. With a custom domain set PUBLIC_BASE_URL explicitly.
+Set Health Check Path to /healthz. Use a single instance and one worker. Cloud Firestore stores the persistent records and encrypted media. Temporary files can be recreated. Keep .env out of Git. Set the environment variables using the dashboard. Remove stale PUBLIC_BASE_URL values. If PUBLIC_BASE_URL is unset and no .env is present, the app uses RENDER_EXTERNAL_URL. With a custom domain set PUBLIC_BASE_URL explicitly.
 
 ## 3. Social channels
 
@@ -131,16 +133,16 @@ Use your supported META_GRAPH_VERSION. Facebook requires Page content access and
 
 ### Operator checks
 
-Save Render settings and redeploy once. A missing OAuth configuration shows Setup required on that card. Sign in, create a workspace, open Social accounts and connect each service. Check access. In Compose test each channel with a draft. Publish only after confirming the audience. In Activity verify each destination separately. If a provider does not confirm the result, check the destination before resending. LinkedIn, Telegram and Threads provide delivery status in this release. Their analytics are not retrieved.
+Save Render settings and redeploy once. A missing OAuth configuration shows Setup required on that card. Sign in, open a workspace, open Social accounts and connect each service. Check access. In Compose test each channel with a draft. Publish only after confirming the audience. In Activity verify each destination separately. If a provider does not confirm the result, check the destination before resending. LinkedIn, Telegram and Threads provide delivery status in this release. Their analytics are not retrieved.
 
 ## 4. Using Studio
 
 Sign in with your verified email and password. Studio uses an eight-hour HttpOnly session. Sign out on shared devices. To invalidate an existing Studio session immediately, use the Studio admin block action. Firebase revocation by itself is checked on the next sign-in.
 
-Create your first workspace. Switch or add more in the sidebar. Each workspace has its own Dashboard, Social accounts, Compose and Activity. Choose a platform in Social accounts and approve access. Select only the intended assets on the consent screen. One remote account can be connected to one workspace at a time. Disconnect before moving it. Disconnect cancels pending jobs for that account. Revoke provider access separately if needed.
+Open My workspace or create a workspace if you have none. Switch or add more in the sidebar. Each workspace has its own Dashboard, Social accounts, Compose and Activity. Choose a platform in Social accounts and approve access. Select only the intended assets on the consent screen. Each user may link a given profile to one of their own workspaces at a time. Other users can link that profile independently if they can authorize it. Disconnect before moving it. Disconnect cancels pending jobs for that account. Revoke provider access separately if needed.
 
 Compose supports one JPG, PNG or MP4 up to 100 MB. For all six select an MP4 up to 50 MB with a YouTube title, audience choice and caption up to 500 characters. For best compatibility try a short H.264/AAC video. LinkedIn accepts up to 3,000 characters here. Telegram allows 4,096 for text or 1,024 with media. Threads uses 500. A selected platform can still reject unsupported dimensions, duration, encoding or account permissions. Studio validates basic requirements and keeps separate delivery results. Text-only posts work with Facebook, LinkedIn, Telegram and Threads. Instagram prepares a compatible photo or portrait video copy. Keep /fetch/ media links reachable over HTTPS. Save drafts before switching workspaces. Submitted means a provider returned an ID. Check the destination before retrying a failed or uncertain delivery. Local removal does not delete published posts.
 
 ## Verify the deployment
 
-Check the homepage, sign up, verify the email link and sign in, create a workspace and connect one channel. Save a draft and check it after a redeploy to verify persistence. Review any pending posts before retrying them.
+Check the homepage, sign up, verify the email link and sign in, open My workspace and connect one channel. Save a draft and check it after a redeploy to verify persistence. Review any pending posts before retrying them.

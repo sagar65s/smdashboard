@@ -347,7 +347,8 @@ class SocialProviders:
                     params={"fields": "id,username"},
                     headers=headers,
                 )
-                rid, name = profile.get("id"), "@" + str(profile.get("username") or rid)
+                rid = profile.get("id")
+                name = "@" + str(profile.get("username") or rid)
             if not rid:
                 raise ProviderError(
                     message="Profile unavailable. Check profile permission and reconnect."

@@ -212,8 +212,8 @@ function setReveal(visible) {
 }
 $("showPass").onclick = () => setReveal($("password").type === "password");
 const authViews = {
-  login: ["Welcome back","Sign in with your email and password.","Sign in","Signing in…"],
-  register: ["Create an account","We’ll send a verification link to your email.","Send verification link","Creating account…"],
+  login: ["Welcome back","Sign in with your verified email. New here? Choose Create an account below.","Sign in","Signing in…"],
+  register: ["Create an account","Verify your email, then sign in to open your private workspace. No invitation needed.","Send verification link","Creating account…"],
   resend: ["Verify your email","Enter your sign-in details to request a new verification link.","Send another link","Sending link…"],
   reset: ["Reset your password","Enter your account email to receive a password reset link.","Send reset link","Sending link…"]
 };
@@ -248,6 +248,7 @@ async function submitAuth() {
     return note("Passwords must match.","error");
   const body = {email:$("loginEmail").value.trim()};
   if (action !== "reset") body.password = $("password").value;
+  if (action === "login") body.create_workspace = true;
   if (action === "register") body.accepted = $("consent").checked;
   const buttons = $("auth").querySelectorAll("button");
   buttons.forEach(el => el.disabled = true);
@@ -258,11 +259,13 @@ async function submitAuth() {
     const result = await api("auth/" + action,body,null);
     if (action !== "login") {
       if (!result?.message) throw Error("No confirmation received. Check your inbox.");
+      history.replaceState({}, "", "/login");
       showAuth("login",body.email);
       note(result.message,"success");
       return;
     }
     if (!result?.signed_in) throw Error("Sign-in failed. Try again.");
+    sessionEvents?.postMessage("signed-in");
     showAuth("login","");
     history.replaceState({}, "", "/");
     for (const key of Array.from(params.keys())) params.delete(key);
@@ -274,7 +277,7 @@ async function submitAuth() {
   }
 }
 $("auth").onsubmit = e => { e.preventDefault();run(submitAuth); };
-showAuth("login");
+showAuth(location.pathname === "/signup" ? "register" : "login");
 async function bootStudio(afterLogin = false) {
   $("boot").hidden = false;
   $("bootRetry").hidden = true;

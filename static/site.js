@@ -193,9 +193,21 @@ async function run(fn, button) {
     if (button) button.disabled = false;
   }
 }
+// Tabs on the same browser share the HttpOnly session cookie.
+// Clear stale account screens promptly when the active identity changes.
+let sessionEvents;
+try {
+  sessionEvents = new BroadcastChannel("cruxhub-studio-session");
+  sessionEvents.onmessage = () => {
+    $("studio").hidden = true;
+    document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+    location.replace("/");
+  };
+} catch { /* Browser does not allow cross-tab messaging. Server checks still apply. */ }
 $("logout").onclick = () =>
   run(async () => {
     await api("auth/logout", {});
+    sessionEvents?.postMessage("signed-out");
     location.replace("/");
   });
 function tab(next) {
@@ -754,10 +766,10 @@ function renderState(s) {
   $("gate").hidden = true;
   $("studio").hidden = false;
   $("logout").hidden = false;
-  $("mode").textContent = s.ready.length ? "Live publishing" : "Setup required";
-  $("connection").textContent = s.ready.length
-    ? "Live workspace · Confirm the selected accounts before publishing."
-    : "Publishing unavailable. Open Accounts to see what is missing.";
+  $("mode").textContent = s.accounts.length ? "My accounts" : "Connect accounts";
+  $("connection").textContent = s.accounts.length
+    ? "Confirm the selected accounts before publishing."
+    : "Open Social accounts to connect a profile. Each platform controls access separately.";
   if (s.notice) {
     $("feedback").textContent = s.notice;
     $("feedback").dataset.kind = "info";
@@ -921,10 +933,10 @@ $("botForm").onsubmit = async (e) => {
 };
 setInterval(() => {
   if (
-    data && !switching &&
+    data && !switching && !document.hidden &&
     ["history", "dashboard"].includes(page) &&
     data.posts.some((p) =>
-      p.jobs.some((j) => ["sending", "queued"].includes(j.status)),
+      p.jobs.some((j) => j.status === "sending" || (j.status === "queued" && p.due * 1000 <= Date.now() + 5000)),
     ) &&
     ![...document.querySelectorAll("video")].some((v) => !v.paused)
   )

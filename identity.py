@@ -66,6 +66,10 @@ def request(method, **payload):
         raise HTTPException(
             429, "Firebase has temporarily limited requests. Wait before trying again."
         )
+    if reason == "ADMIN_ONLY_OPERATION" and method == "signUp":
+        raise HTTPException(503, "Registration is disabled in Firebase. Ask the operator to enable end-user signup.")
+    if reason == "OPERATION_NOT_ALLOWED":
+        raise HTTPException(503, "Email sign-in is unavailable. Ask the operator to enable Firebase Email/Password.")
     if method == "signUp" and reason == "EMAIL_EXISTS":
         raise HTTPException(
             409,
@@ -135,7 +139,8 @@ def credentials(email, password, create=False):
     except Exception as e:
         unavailable("verify-token", type(e).__name__)
     if (
-        claims.get("email", "").lower() != email
+        claims.get("firebase", {}).get("tenant") is not None
+        or claims.get("email", "").lower() != email
         or claims.get("firebase", {}).get("sign_in_provider") != "password"
         or not claims.get("uid")
     ):

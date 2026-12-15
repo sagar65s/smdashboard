@@ -57,7 +57,12 @@ schema = """
     CREATE TABLE IF NOT EXISTS oauth(state text PRIMARY KEY,sid text,platform text,verifier text,expires real,
       workspace integer REFERENCES workspaces(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS accounts(id integer primary key autoincrement,uid integer NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-      platform text,remote text,name text,token blob, UNIQUE(uid,platform,remote), UNIQUE(platform,remote));
+      platform text,remote text,name text,token blob, UNIQUE(uid,platform,remote));
+    CREATE INDEX IF NOT EXISTS account_lookup ON accounts(platform,remote,uid);
+    CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
+    CREATE INDEX IF NOT EXISTS session_user ON sessions(uid);
+    CREATE INDEX IF NOT EXISTS oauth_expiry ON oauth(expires);
+    CREATE INDEX IF NOT EXISTS oauth_session ON oauth(sid);
     CREATE TABLE IF NOT EXISTS posts(id integer primary key autoincrement,uid integer NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
       title text,caption text,media text,privacy text,due real,draft integer,created real,kids integer);
     CREATE TABLE IF NOT EXISTS jobs(id integer primary key autoincrement,post integer REFERENCES posts(id) ON DELETE CASCADE,
