@@ -90,7 +90,8 @@ class MultiUser(unittest.TestCase):
             r=c.get("/api/social/"+platform+"/callback",params={"code":"demo","state":qs["state"][0]},follow_redirects=False)
             self.assertIn("result=connected",r.headers.get("location",""),r.text)
 
-    def test_separate_consent_all_six(self):
+    @patch("main.revoke_google", return_value=True)
+    def test_separate_consent_all_six(self, revoke):
         a,b=self.user(fresh()),self.user(fresh())
         for c,grant in ((a,"demo-grant-a"),(b,"demo-grant-b")):
             for p in cfg.credentials:

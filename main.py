@@ -1,6 +1,7 @@
 import asyncio, logging, sqlite3
 from google.api_core.exceptions import GoogleAPICallError
 from single_server import exclusive_worker
+from google_access import MANUAL, revoke_google
 import base64
 import hashlib
 import hmac
@@ -654,7 +655,7 @@ async def check(aid: int, r: Request):
 
 
 @app.post("/disconnect/{aid}")
-def disconnect(aid: int, r: Request):
+async def disconnect(aid: int, r: Request):
     uid = workspace(r)["id"]
     with db() as c:
         c.serialize()
@@ -665,13 +666,24 @@ def disconnect(aid: int, r: Request):
             ).fetchone(),
             "Wait until sending ends",
         )
-        require(
-            c.execute("delete from accounts where id=? and uid=?", (aid, uid)).rowcount
-        )
+        row = c.execute(
+            "delete from accounts where id=? and uid=? returning platform,token", (aid, uid)
+        ).fetchone()
+        require(row)
+        if row["platform"] == "youtube":
+            c.execute(
+                """update jobs set name='Disconnected YouTube channel', remote=NULL,
+                   metrics='{}', error='' where account=? and platform='youtube'""", (aid,)
+            )
+            c.execute("delete from oauth where workspace=? and platform='youtube'", (uid,))
         c.execute(
             "update jobs set status='cancelled' where account=? and status in ('queued','failed','draft')",
             (aid,),
         )
+    if row["platform"] == "youtube":
+        if not await revoke_google(row["token"]):
+            return {"warning": MANUAL}
+        return {"message": "YouTube disconnected and Google access revoked."}
     return {}
 
 
@@ -986,7 +998,11 @@ async def job(jid: int, action: str, r: Request):
             400, "Metrics unavailable. Check permissions and processing status."
         )
     with db() as c:
-        c.execute("update jobs set metrics=? where id=?", (json.dumps(data), jid))
+        require(c.execute(
+            """update jobs set metrics=? where id=? and account=?
+               and exists(select 1 from accounts where id=? and uid=?)""",
+            (json.dumps(data), jid, a["id"], a["id"], uid)
+        ).rowcount, "Account disconnected", 409)
     return {}
 
 
@@ -1062,6 +1078,9 @@ async def remove_workspace(wid: int, r: Request):
             "A post is being delivered. Wait for it to finish, then try again.",
             409,
         )
+        grants = [item[0] for item in c.execute(
+            "select token from accounts where uid=? and platform='youtube'", (wid,)
+        )]
         files = [
             x[0]
             for x in c.execute(
@@ -1082,4 +1101,6 @@ async def remove_workspace(wid: int, r: Request):
         except OSError:
             logging.warning("Temporary media cleanup failed")
     wake_queue()
+    if grants and not all(await asyncio.gather(*(revoke_google(g) for g in grants))):
+        return {"deleted": True, "warning": MANUAL}
     return {"deleted": True}

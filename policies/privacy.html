@@ -4,7 +4,7 @@
     name="viewport"
     content="width=device-width,initial-scale=1"
   />
-  <title>Privacy Policy | Cruxhub</title
+  <title>Privacy Policy | Cruxhub Studio</title
   ><link rel="stylesheet" href="/static/site.css" />
   <link rel="stylesheet" href="/static/workspace.css" />
   <main style="max-width: 760px">
@@ -45,6 +45,41 @@
           >Meta’s privacy policy</a
         >.
       </p>
+      <h2>Google and YouTube data sharing and disclosure</h2>
+      <p>When you connect YouTube, Studio uses read access to identify your
+        channel and display its name, channel ID, video status and requested
+        statistics. Upload access lets Studio send your selected video, title,
+        description, audience setting and visibility to YouTube now or at the
+        time you schedule. Google receives authorization requests and tokens
+        to process these actions. YouTube displays videos to the audience you
+        choose, subject to its own restrictions.</p>
+      <p>Google Firebase Authentication processes your Studio sign-in.
+        Google Cloud Firestore stores the workspace data described above,
+        including encrypted YouTube credentials and delivery results.
+        Our hosting provider processes requests and media on the server.
+        The operator and authorized administrators can access records for
+        service operation, troubleshooting and support as described above.</p>
+      <p>Studio sends the content you supply to the destinations you select.
+        It does not send your Google tokens or YouTube statistics to the other
+        social networks. Studio does not sell Google user data or share it
+        for advertising.</p>
+      <h2>How we protect sensitive Google user data</h2>
+      <p>Studio uses HTTPS for connections to Google APIs and for access to
+        the public dashboard. The server encrypts OAuth access and refresh
+        tokens using Fernet before saving them. It checks the signed-in
+        user's session and workspace ownership before allowing access to
+        connected accounts. The dashboard does not display stored tokens.</p>
+      <h2>Removing Google access</h2>
+      <p>In Social accounts, select Disconnect for YouTube. Studio cancels
+        pending deliveries for that connection, removes its stored credentials,
+        clears its channel name and video identifiers from delivery history,
+        clears the saved statistics and asks Google to revoke access. Deleting
+        a workspace also requests revocation for its YouTube connections.
+        You may also remove access in
+        <a href="https://myaccount.google.com/permissions">Google Account permissions</a>.
+        If Studio cannot confirm revocation, use that link. Removing access
+        does not delete videos from YouTube or your own drafts from Studio.
+        For full removal follow the data deletion instructions below.</p>
       <h2>Retention and choices</h2>
       <p>
         Delete a workspace in Workspaces to remove its Studio records and stored uploads. Database backups can persist until the hosting provider’s retention period ends. Disconnect to remove the saved grant from Studio. Posts and uploaded

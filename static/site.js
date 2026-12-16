@@ -886,7 +886,9 @@ document.addEventListener("click", async (e) => {
     resend:
       "Only resend if you confirmed the original did not publish. Send again?",
     retry: "Check the destination first to avoid a duplicate. Retry?",
-    disconnect: "Disconnect locally and cancel pending jobs for this account?",
+    disconnect: data?.accounts?.find(a => a.id === +id)?.platform === "youtube"
+      ? "Disconnect YouTube, cancel pending deliveries and revoke Google access? Other Studio connections for this Google identity may need to reconnect. Published videos stay online."
+      : "Disconnect locally and cancel pending jobs for this account?",
     delete: "Remove local record and media? Published content stays online.",
     block: "Change user access?",
   };
@@ -898,6 +900,7 @@ document.addEventListener("click", async (e) => {
         : act + "/" + id,
       {},
     );
+    if (result?.warning) window.alert(result.warning);
     if (result?.message) note(result.message, "success");
     if (result?.url) {
       location.assign(result.url);

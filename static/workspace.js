@@ -338,6 +338,7 @@ $("deleteForm").onsubmit = async e => {
     const result = await api("workspaces/" + targetSpace.id + "/delete", {
       name: $("nameCheck").value, password: $("passwordCheck").value
     });
+    if (result?.warning) window.alert(result.warning);
     if (!result?.deleted) return location.replace("/");
     const keep = workspaceId === targetSpace.id ? 0 : workspaceId;
     $("deleteSpace").close();

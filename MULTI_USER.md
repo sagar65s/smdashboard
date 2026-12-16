@@ -28,7 +28,7 @@ Test each approved product with a consenting customer who has no developer or te
 
 ## Data isolation and compatibility
 
-Each user can independently authorize a shared Page. Tokens are stored separately per workspace and never copied between users. Within your own workspaces the same account may be linked only once. Mixed Page selections skip links already in another of your workspaces. Disconnecting in Studio removes the selected local connection. Revoking authorization on a provider can affect other grants for that provider identity. People authorized for the same public Page can see content published on that Page.
+Each user can independently authorize a shared Page. Tokens are stored separately per workspace and never copied between users. Within your own workspaces the same account may be linked only once. Mixed Page selections skip links already in another of your workspaces. Disconnecting removes the local connection and requests revocation for YouTube. Revoking authorization on a provider can affect other grants for that provider identity. People authorized for the same public Page can see content published on that Page.
 
 The encrypted Firestore record format is unchanged. The rebuilt SQLite index now accepts independently consented accounts with the same remote ID in different users' workspaces. Once shared accounts have been linked, older builds with global uniqueness may fail on restart. Use a compatible build for rollback or restore the matched pre-release backup after accounting for intervening writes.
 
