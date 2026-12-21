@@ -219,6 +219,7 @@ function tab(next) {
     b.classList.toggle("active", b.dataset.tab === page);
   }
   scrollTo(0, 0);
+  if (page === "agent") window.aiOpen?.();
 }
 function media(p, url) {
   if (url.startsWith("/preview/")) url += "?workspace=" + workspaceId;

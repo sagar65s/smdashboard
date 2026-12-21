@@ -17,3 +17,5 @@ backup/
 *.sqlite*
 *.mp4
 *.jpg
+
+secrets/

@@ -40,6 +40,7 @@ async function openSpace(id, removed = false) {
     if (current && !snapshot) return;
     if (data && snapshot && data.email !== snapshot.email) return location.replace("/");
     if (data) reset();
+    window.aiReset?.();
     for (const node of document.querySelectorAll("#studio .inline-message")) {
       node.hidden = true;
       node.textContent = "";

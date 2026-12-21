@@ -1,4 +1,5 @@
 import asyncio, logging, sqlite3
+import ai_agent
 from google.api_core.exceptions import GoogleAPICallError
 from single_server import exclusive_worker
 from google_access import MANUAL, revoke_google
@@ -32,12 +33,16 @@ from settings import ROOT, cfg, db, folder, origin, seal, vault
 async def life(app):
     with exclusive_worker():
         task = asyncio.create_task(worker())
+        creative_task = asyncio.create_task(ai_agent.maintenance())
         try:
             yield
         finally:
             task.cancel()
+            creative_task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+            with suppress(asyncio.CancelledError):
+                await creative_task
 
 
 # Bot tokens and OAuth credentials can occur in provider request URLs.
@@ -1104,3 +1109,49 @@ async def remove_workspace(wid: int, r: Request):
     if grants and not all(await asyncio.gather(*(revoke_google(g) for g in grants))):
         return {"deleted": True, "warning": MANUAL}
     return {"deleted": True}
+
+
+def ai_context(r):
+    with db() as c:
+        account = session_user(c, r)
+        space = owned_workspace(c, r, account)
+        return account["id"], space["id"], account["email"]
+
+
+@app.get("/ai/jobs")
+async def ai_jobs(r: Request):
+    owner_id, space_id, email = ai_context(r)
+    return {"enabled": ai_agent.available(email), "video_enabled": ai_agent.cap("ONEINFER_VIDEO_DAILY_LIMIT", 5, 500)>0,
+            "models": ai_agent.model_labels(), "video_options": ai_agent.video_options(), "jobs": [ai_agent.snapshot(j) for j in ai_agent.owned_jobs(owner_id,space_id)]}
+
+
+@app.post("/ai/generate")
+async def ai_generate(r: Request):
+    owner_id, space_id, email = ai_context(r)
+    require(ai_agent.available(email), "AI Studio is not enabled for your account.", 403)
+    try:
+        options = ai_agent.validate_options(await json_object(r))
+        result = await ai_agent.start(owner_id,space_id,options)
+        return ai_agent.snapshot(result)
+    except ai_agent.AgentError as exc:
+        raise HTTPException(400,str(exc)) from None
+
+
+@app.get("/ai/media/{job_id}")
+async def ai_media(job_id: str, r: Request):
+    owner_id, space_id, _ = ai_context(r)
+    result = next((j for j in ai_agent.owned_jobs(owner_id,space_id) if j["id"]==job_id),None)
+    require(result and result.get("media") and result["media"].is_file(), "Creative preview expired or unavailable.",404)
+    path = result["media"]
+    return FileResponse(path,media_type="video/mp4" if path.suffix==".mp4" else "image/jpeg")
+
+
+@app.post("/ai/discard/{job_id}")
+async def ai_discard(job_id: str, r: Request):
+    owner_id, space_id, _ = ai_context(r)
+    result = next((j for j in ai_agent.owned_jobs(owner_id,space_id) if j["id"]==job_id),None)
+    require(result and result["status"]!="running", "Creative unavailable or still generating.",404)
+    if result.get("dir"):
+        result["dir"].cleanup()
+    ai_agent.jobs.pop(job_id,None)
+    return {}

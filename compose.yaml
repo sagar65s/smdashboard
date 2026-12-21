@@ -1,0 +1,25 @@
+services:
+  studio:
+    image: cruxhub-studio:local
+    build:
+      context: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 90s
+    env_file:
+      - .env
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-admin.json
+      CRUX_DATA: /tmp/cruxhub
+    secrets:
+      - source: firebase_admin
+        target: firebase-admin.json
+    ports:
+      - "127.0.0.1:8000:8000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+secrets:
+  firebase_admin:
+    file: ./secrets/firebase-admin.json
