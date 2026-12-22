@@ -32,6 +32,15 @@ class Validation(unittest.TestCase):
         self.assertNotIn("language",options)
         self.assertEqual(a.validate_options(OPTS|{"language":"legacy"}) ,a.validate_options(OPTS))
 
+    def test_auto_reply(self):
+        self.assertEqual(a.validate_options(OPTS|{"kind":"auto","prompt":"Hi"})["kind"],"auto")
+        kind,reply,copy,ratio,duration,audio=a.parse_agent_reply(json.dumps({"kind":"chat","reply":"Hello!"}))
+        self.assertEqual((kind,reply,copy),("chat","Hello!",None))
+        data=json.loads(COPY)|{"kind":"video","reply":"Here is a draft","ratio":"1:1","duration":99}
+        with patch.dict(os.environ,{},clear=True):
+            self.assertEqual(a.parse_agent_reply(json.dumps(data))[3:5],("9:16",4))
+        with self.assertRaises(a.AgentError):a.parse_agent_reply('{"kind":"publish","reply":"Done"}')
+
     def test_parse_copy(self):
         brief=a.parse_copy("```json\n"+COPY+"\n```")
         self.assertEqual(brief["hashtags"],"#coffee #Morning")
@@ -156,6 +165,48 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         factory=httpx.AsyncClient
         with patch.object(a.httpx,"AsyncClient",side_effect=lambda **kw:factory(transport=httpx.MockTransport(self.response),**kw)),patch.object(a,"download",side_effect=self.download):
             await a.generate(self.job,OPTS|{"kind":kind}|({"duration":8,"ratio":"9:16"} if kind=="video" else {}))
+
+    async def test_auto_chat_no_media(self):
+        reply=json.dumps({"kind":"chat","reply":"What would you like to create?"})
+        async def req(client,path,phase,**kw):
+            if path=="oauth-authentication":return {"access_token":"token"}
+            self.assertEqual(path,"chat/completions")
+            self.assertIn("earlier brief",kw["json"]["messages"][1]["content"])
+            return {"data":{"text":reply}}
+        with patch.object(a,"request",side_effect=req) as request:
+            await a.generate(self.job,OPTS|{"kind":"auto","context":[{"prompt":"earlier brief"}]})
+        self.assertEqual(self.job["reply"],"What would you like to create?")
+        self.assertEqual(self.job["kind"],"chat")
+        self.assertIsNone(self.job["copy"])
+        self.assertEqual(request.call_count,2)
+
+    async def test_auto_video_obeys_video_quota(self):
+        reply=json.dumps(json.loads(COPY)|{"kind":"video","reply":"Here is a video draft","ratio":"9:16","duration":4})
+        async def req(client,path,phase,**kw):
+            if path=="oauth-authentication":return {"access_token":"token"}
+            self.assertEqual(path,"chat/completions")
+            return {"data":{"text":reply}}
+        self.job["owner"]=1
+        with patch.object(a,"request",side_effect=req) as request,patch.object(a,"reserve_video",side_effect=a.AgentError("Video limit")):
+            with self.assertRaisesRegex(a.AgentError,"Video limit"):await a.generate(self.job,OPTS|{"kind":"auto"})
+        self.assertEqual(request.call_count,2)
+        self.assertEqual(self.job["kind"],"video")
+
+    async def test_auto_context_workspace_isolated(self):
+        a.jobs.clear()
+        async def fake(job,opts):
+            job["reply"]="Hello";job["kind"]="chat"
+        with patch.object(a,"reserve"),patch.object(a,"generate",side_effect=fake) as generate:
+            await a.start(111,222,OPTS|{"kind":"auto","prompt":"First message"})
+            await asyncio.gather(*list(a.tasks))
+            await a.start(111,223,OPTS|{"kind":"auto","prompt":"Other workspace","nonce":"b"*32})
+            await asyncio.gather(*list(a.tasks))
+            await a.start(111,222,OPTS|{"kind":"auto","prompt":"Follow up","nonce":"c"*32})
+            await asyncio.gather(*list(a.tasks))
+            context=generate.call_args.args[1]["context"]
+            self.assertEqual([j["prompt"] for j in context],["First message"])
+        for job in a.jobs.values():job["dir"].cleanup()
+        a.jobs.clear()
 
     async def test_text_only(self):
         await self.run_generation("text")

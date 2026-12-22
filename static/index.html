@@ -113,7 +113,7 @@
           <button data-tab="spaces">Workspaces</button>
           <button data-tab="channels">Social accounts</button>
           <button data-tab="compose">Compose</button>
-          <button data-tab="agent">✦ AI Studio</button>
+          <button data-tab="agent">✦ AI Agent</button>
           <button data-tab="history">Activity</button>
           <button id="team" data-tab="admin" hidden>Users</button>
         </nav>
@@ -186,58 +186,46 @@
       </section>
       <section id="agent" hidden>
         <div class="ai-head">
-          <div><h1>AI Studio</h1><p>Turn a creative brief into social-ready content.</p></div>
+          <h1>AI Agent</h1>
           <span class="ai-provider" id="ai-provider" data-ready="false"><span></span> OneInfer</span>
         </div>
-        <div id="ai-message" class="inline-message" role="status" aria-live="polite" hidden></div>
-        <div class="ai-grid">
-          <form class="card ai-brief" id="ai-form">
-            <h2>Creative brief</h2>
-            <label>What would you like to create?
-              <textarea id="ai-prompt" rows="6" maxlength="1800" required placeholder="A launch campaign for a new coffee brand, warm cinematic lighting, an inviting message…"></textarea>
-            </label>
-            <div class="ai-ideas" aria-label="Prompt examples">
-              <button type="button" data-example="Create a stylish product launch announcement with a clear call to action.">Product launch</button>
-              <button type="button" data-example="Create an inspiring behind-the-scenes story for our brand.">Brand story</button>
-              <button type="button" data-example="Create a bright educational post with a simple useful tip for our audience.">Educational post</button>
-            </div>
-            <fieldset><legend>Output</legend>
-              <div class="ai-formats">
-                <label><input type="radio" name="kind" value="image" checked/><span>Image</span><small>Photo + copy</small></label>
-                <label><input type="radio" name="kind" value="video"/><span>Video</span><small>Clip + copy</small></label>
-                <label><input type="radio" name="kind" value="text"/><span>Text</span><small>Copy only</small></label>
-              </div>
-            </fieldset>
-            <div>
-              <label>Tone<select id="ai-tone"><option>Professional</option><option>Friendly</option><option>Bold</option><option>Minimal</option><option>Storytelling</option></select></label>
-            </div>
-            <div class="ai-pair" id="ai-media-settings">
-              <label>Aspect ratio<select id="ai-ratio"><option value="1:1">Square · 1:1</option><option value="9:16">Portrait · 9:16</option><option value="16:9">Landscape · 16:9</option></select></label>
-              <label id="ai-duration-field" hidden>Duration<select id="ai-duration"><option value="4">4 seconds</option><option value="6">6 seconds</option><option value="8">8 seconds</option></select></label>
-            </div>
-            <p id="ai-model-note" class="compose-help" aria-live="polite"></p><label id="ai-audio-field" class="ai-check" hidden><input id="ai-audio" type="checkbox" checked/> Generate audio with video</label>
-            <label class="ai-check"><input type="checkbox" id="ai-consent" required/> I agree to send this brief to OneInfer and use generation credits. Do not include confidential information.</label>
-            <button class="primary ai-generate" id="ai-generate" type="submit">✦ Generate creative</button>
-            <p class="compose-help">Nothing is published automatically. Preview and edit the result before choosing accounts.</p>
-          </form>
-          <div class="ai-output">
-            <div class="card ai-stage">
-              <div class="ai-stage-head"><h2>Creative preview</h2><span id="ai-status" role="status">Ready</span></div>
-              <label id="ai-history-label" hidden>Choose generated creative<select id="ai-history"></select></label>
-              <div id="ai-empty" class="ai-empty"><div class="ai-orbit" aria-hidden="true"><b>✦</b></div><p>Your generated content will appear here.</p></div>
-              <div id="ai-loading" class="ai-loading" hidden><div class="ai-spinner" aria-hidden="true"></div><p id="ai-progress" role="status">Generating</p><small>Video generation can take several minutes.</small></div>
-              <div id="ai-preview" class="ai-preview" hidden></div>
-              <div id="ai-results" hidden>
-                <label>Title<input id="ai-title" maxlength="100"/></label>
-                <label>Caption<textarea id="ai-caption" rows="5" maxlength="5000"></textarea></label>
-                <label>Hashtags<textarea id="ai-tags" rows="2" maxlength="400"></textarea></label>
-                <label>Call to action<input id="ai-cta" maxlength="150"/></label>
-                <details><summary>Visual prompt</summary><p id="ai-visual-prompt"></p></details>
-                <div class="row"><button id="ai-copy" type="button">Copy content</button><a id="ai-download" class="ai-download" hidden download>Download media</a><button id="ai-discard" type="button">Discard result</button></div>
+        <div class="ai-chat">
+          <div id="ai-thread" class="ai-thread" aria-label="Conversation" role="log" aria-live="polite" aria-relevant="additions text">
+            <div id="ai-empty" class="ai-empty">
+              <span class="ai-orbit" aria-hidden="true">✦</span>
+              <h2>What shall we create?</h2>
+              <p>Ask anything, or describe the image, video or post you want.</p>
+              <div class="ai-suggestions">
+                <button type="button" data-example="Create a minimal product launch image with a caption.">Create an image</button>
+                <button type="button" data-example="Create a short portrait video for a new product launch.">Create a video</button>
+                <button type="button" data-example="Write an engaging LinkedIn post announcing a new product.">Write a post</button>
               </div>
             </div>
-            <div class="card" id="ai-delivery" hidden>
-              <h2>Publish this creative</h2>
+            <div id="ai-turns"></div>
+          </div>
+          <div class="ai-input-area">
+            <div id="ai-message" class="inline-message" role="status" aria-live="polite" hidden></div>
+            <form id="ai-form" class="ai-composer">
+              <textarea id="ai-prompt" rows="2" maxlength="1800" required aria-label="Message AI Agent" placeholder="Message the AI Agent…"></textarea>
+              <div class="ai-composer-footer">
+                <span class="ai-auto" title="The agent chooses the appropriate output from your message">✦ Auto</span>
+                <button class="primary ai-generate" id="ai-generate" type="submit" aria-label="Send message" title="Send message">↑</button>
+              </div>
+            </form>
+            <p class="ai-footnote">Each message may use OneInfer text or media credits. No automatic publishing.</p>
+          </div>
+        </div>
+        <dialog id="ai-review" aria-labelledby="ai-review-title">
+          <div class="ai-review-head"><h2 id="ai-review-title">Review &amp; publish</h2><button type="button" id="ai-close-review" aria-label="Close review">×</button></div>
+          <div id="ai-preview" class="ai-preview" hidden></div>
+          <div id="ai-results" hidden>
+            <label>Title<input id="ai-title" maxlength="100"/></label>
+            <label>Caption<textarea id="ai-caption" rows="4" maxlength="5000"></textarea></label>
+            <label>Hashtags<textarea id="ai-tags" rows="2" maxlength="400"></textarea></label>
+            <label>Call to action<input id="ai-cta" maxlength="150"/></label>
+          </div>
+            <div id="ai-delivery" hidden>
+              <h3>Connected accounts</h3>
               <p class="compose-help" id="ai-media-summary"></p>
               <div id="ai-targets" class="ai-targets"></div>
               <div id="ai-youtube-settings" hidden>
@@ -252,11 +240,11 @@
               <div id="ai-publish-feedback" class="inline-message" role="status" aria-live="polite" hidden></div>
               <div class="ai-publish-actions">
                 <button id="ai-activity" type="button" hidden>View Activity</button>
-                <button id="ai-compose" type="button">Open in Compose for scheduling or edits</button>
+                <button id="ai-compose" type="button">Schedule / advanced edits</button>
               </div>
             </div>
-          </div>
-        </div>
+
+        </dialog>
       </section>
       <section id="compose" hidden>
         <h1 id="heading">Create a post</h1>

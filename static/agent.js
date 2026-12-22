@@ -1,77 +1,45 @@
 /* OneInfer creator: results are private to the current workspace and provisional. */
 (() => {
   const el = id => document.getElementById("ai-" + id);
-  let scope, result, records = [], enabled = false, videoEnabled = false, models = {};
-  let loading = false, transfer = false, publishing = false, mediaReady = false, mediaFailed = false, timer, pendingNonce, pendingFingerprint;
-  const receipts = new Map();
-  const defaultVideoOptions = {ratios:["9:16","16:9"],durations:[4,6,8],resolution:"720p"};
-  let videoOptions = defaultVideoOptions;
-  const ratioNames = {"1:1":"Square · 1:1","9:16":"Portrait · 9:16","16:9":"Landscape · 16:9"};
-  function fillOptions(select, values, label) {
-    const current = select.value;
-    const strings = values.map(String);
-    if ([...select.options].map(o=>o.value).join("|") !== strings.join("|")) {
-      select.replaceChildren(...strings.map(v=>new Option(label(v), v)));
-      select.value = strings.includes(current) ? current : strings[0];
-    }
-  }
+  let scope, result, records = [], enabled = false, videoEnabled = false;
+  let loading = false, transfer = false, publishing = false, mediaReady = false, consentGranted = false, timer, pendingNonce, pendingFingerprint;
+  const receipts = new Map(), turnNodes = new Map();
   let epoch = 0;
   const active = () => scope === workspaceId && Boolean(data) && !switching;
-  const kind = () => el("form").elements.kind.value;
   function message(text, type = "info") {
     el("message").textContent = text;
     el("message").dataset.kind = type;
     el("message").hidden = !text;
   }
   function controls() {
+    const busy = loading || records.some(j=>j.status==="running");
     el("provider").dataset.ready = String(enabled);
-    el("provider").title = enabled ? "OneInfer configured; live access is checked on generation" : "OneInfer is not enabled for this account";
-    el("form").querySelector('[value="video"]').disabled = !videoEnabled;
-    if (kind() === "video" && !videoEnabled) el("form").querySelector('[value="image"]').checked = true;
-    el("media-settings").hidden = kind() === "text";
-    el("duration-field").hidden = kind() !== "video";
-    el("audio-field").hidden = kind() !== "video";
-    const video = kind() === "video";
-    fillOptions(el("ratio"),video ? videoOptions.ratios : ["1:1","9:16","16:9"],v=>ratioNames[v] || v);
-    fillOptions(el("duration"),videoOptions.durations,v=>v+" seconds");
-    el("model-note").textContent = models.text ?
-      "Models: " + models.text + (kind() !== "text" ? " + " + (models[kind()] || kind()) : "") +
-      (kind() === "image" ? ". Aspect ratio is requested; final framing may vary." :
-       video ? ". " + videoOptions.resolution + " · " + videoOptions.durations.join(", ") + " seconds." : "") : "";
-    el("generate").disabled = !enabled || loading || publishing || records.some(j => j.status === "running");
-    el("generate").textContent = loading ? "Starting…" : records.some(j => j.status === "running") ? "Generation in progress…" : "✦ Generate creative";
+    el("provider").title = enabled ? "OneInfer configured" : "OneInfer is not enabled";
+    el("generate").disabled = !enabled || busy || publishing;
+    el("generate").textContent = busy ? "…" : "↑";
+    el("generate").title = busy ? "Waiting for response" : "Send message";
+    el("prompt").placeholder = busy ? "Waiting for the agent…" : "Message the AI Agent…";
   }
-  el("form").addEventListener("change", controls);
-  for (const b of el("form").querySelectorAll("[data-example]")) b.onclick = () => {
-    el("prompt").value = b.dataset.example;
-    el("prompt").focus();
+  function scrollThread() {el("thread").scrollTop=el("thread").scrollHeight;}
+  for(const b of el("empty").querySelectorAll("[data-example]")) b.onclick=()=>{
+    el("prompt").value=b.dataset.example;el("prompt").focus();
+  };
+  el("prompt").onkeydown=e=>{
+    if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!el("generate").disabled)el("form").requestSubmit();}
   };
   function clearView() {
-    result = undefined;
-    mediaReady = mediaFailed = false;
+    result=undefined;mediaReady=false;
     publishFeedback("");
-    el("results").hidden = el("preview").hidden = el("loading").hidden = el("delivery").hidden = true;
-    el("empty").hidden = false;
+    el("results").hidden=el("preview").hidden=el("delivery").hidden=true;
     el("preview").replaceChildren();
-    el("download").removeAttribute("href");
-    el("status").textContent = "Ready";
+    if(el("review").open) el("review").close();
   }
-  window.aiReset = () => {
-    clearTimeout(timer);
-    epoch++;
-    scope = undefined;
-    records = [];
-    models = {};
-    videoOptions = defaultVideoOptions;
-    enabled = videoEnabled = loading = transfer = publishing = mediaReady = false;
-    receipts.clear();
-    pendingNonce = pendingFingerprint = undefined;
-    el("form").reset();
-    el("history-label").hidden = true;
-    el("history").replaceChildren();
-    clearView();
-    message("");
-    controls();
+  window.aiReset=()=>{
+    clearTimeout(timer);epoch++;scope=undefined;records=[];
+    enabled=videoEnabled=loading=transfer=publishing=mediaReady=consentGranted=false;
+    receipts.clear();turnNodes.clear();pendingNonce=pendingFingerprint=undefined;
+    el("form").reset();el("turns").replaceChildren();el("empty").hidden=false;
+    clearView();message("");controls();
   };
   function fileURL(j) { return "/ai/media/" + encodeURIComponent(j.id) + "?workspace=" + scope; }
   function combined() {
@@ -119,8 +87,7 @@
     const d = deliveryState(), busy = transfer || publishing;
     el("youtube-settings").hidden = !d.youtube;
     el("compose").disabled = busy || Boolean(d.error);
-    el("discard").disabled = busy;
-    el("history").disabled = busy;
+    el("close-review").disabled = busy;
     el("publish").disabled = busy || Boolean(d.error || d.settingsError) || receipts.has(d.fingerprint);
     el("publish").textContent = publishing ? "Submitting…" : receipts.has(d.fingerprint) ? "Already queued" :
       d.accounts.length ? "Publish now ("+d.accounts.length+")" : "Publish now";
@@ -153,128 +120,128 @@
       const hint = document.createElement("p");
       hint.textContent = "Connect an account to publish this creative.";
       const b = document.createElement("button");
-      b.type = "button"; b.textContent = "Connect accounts"; b.onclick = () => tab("channels");
+      b.type = "button"; b.textContent = "Connect accounts"; b.onclick = () => {clearView();tab("channels");};
       el("targets").append(hint,b);
     }
     deliveryNote();
   }
-  function show(job) {
-    if (!job) return clearView();
-    const same = result?.id === job.id && result?.status === job.status;
-    result = job;
-    el("status").textContent = job.status === "ready" ? "Ready" : job.status === "partial" ? "Copy only" : job.status === "failed" ? "Failed" : "Working";
-    el("progress").textContent = job.stage;
-    el("loading").hidden = job.status !== "running";
-    el("empty").hidden = job.status !== "failed" && (job.status === "running" || Boolean(job.copy));
-    el("results").hidden = el("delivery").hidden = !job.copy || job.status === "running";
-    el("preview").hidden = !job.has_media || job.status === "running";
-    if (!same) {
-      el("targets").replaceChildren();
-      mediaReady = !job.has_media;
-      mediaFailed = false;
-      el("kids").value = "";
-      el("privacy").value = "private";
-      publishFeedback("");
-      el("preview").replaceChildren();
-      el("download").hidden = true;
-      if (job.has_media) {
-        const video = job.kind === "video", m = document.createElement(video?"video":"img");
-        if (video) { m.controls = true; m.preload = "metadata"; }
-        else m.alt = "Generated creative";
-        const ready = () => {if(result?.id===job.id && active()){mediaReady=true;mediaFailed=false;deliveryNote();}};
-        m.addEventListener(video?"loadedmetadata":"load",ready);
-        m.onerror = () => {if(result?.id===job.id && active()){mediaReady=false;mediaFailed=true;deliveryNote();message("Preview unavailable. It may have expired; try refreshing AI Studio.","error");}};
-        m.src = fileURL(job);
-        el("preview").append(m);
-        el("download").href = fileURL(job);
-        el("download").download = video ? "cruxhub-creative.mp4" : "cruxhub-creative.jpg";
-        el("download").hidden = false;
+  function makeMedia(job, preview=false) {
+    const video=job.kind==="video", m=document.createElement(video?"video":"img");
+    if(video){m.controls=true;m.preload="metadata";m.playsInline=true;} else{m.alt="Generated creative";m.loading=preview?"eager":"lazy";}
+    if(preview) {
+      m.addEventListener(video?"loadedmetadata":"load",()=>{if(result?.id===job.id&&active()){mediaReady=true;deliveryNote();}});
+      m.onerror=()=>{if(result?.id===job.id&&active()){mediaReady=false;deliveryNote();publishFeedback("Media preview is unavailable or expired.","error");}};
+    } else {
+      m.addEventListener(video?"loadedmetadata":"load",()=>{if(active()&&page==="agent"&&records.at(-1)?.id===job.id)requestAnimationFrame(scrollThread);},{once:true});
+      m.onerror=()=>{m.hidden=true;const hint=document.createElement("p");hint.textContent="Media preview unavailable or expired.";m.parentElement?.append(hint);};
+    }
+    m.src=fileURL(job);return m;
+  }
+  const node=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;};
+  function renderTurns() {
+    const before=el("thread").scrollHeight-el("thread").scrollTop-el("thread").clientHeight;
+    let changed=false;
+    const ids=new Set(records.map(j=>j.id));
+    for(const [id,entry] of turnNodes) if(!ids.has(id)){entry.node.remove();turnNodes.delete(id);changed=true;}
+    for(const job of records) {
+      const sig=JSON.stringify([job.status,job.stage,job.kind,job.reply,job.error,job.copy,job.has_media]);
+      const old=turnNodes.get(job.id);
+      if(old?.sig===sig)continue;
+      const turn=node("article","ai-turn");
+      turn.dataset.job=job.id;
+      if(job.prompt)turn.append(node("div","ai-user",job.prompt));
+      const row=node("div","ai-assistant");
+      row.append(node("span","ai-avatar","✦"));
+      const body=node("div","ai-answer");
+      body.append(node("div","ai-name","AI Agent"));
+      if(job.status==="running"){
+        const progress=node("div","ai-progress");progress.append(node("span","ai-spinner"),node("span","",job.stage||"Thinking…"));body.append(progress);
+      } else {
+        if(job.reply)body.append(node("p","ai-reply",job.reply));
+        if(job.error)body.append(node("p","ai-error",job.error));
+        if(job.copy){
+          const creative=node("div","ai-creative");
+          if(job.has_media){const box=node("div","ai-preview");box.append(makeMedia(job));creative.append(box);}
+          creative.append(node("h3","",job.copy.title),node("p","ai-caption",job.copy.caption));
+          if(job.copy.cta)creative.append(node("p","ai-caption",job.copy.cta));
+          if(job.copy.hashtags)creative.append(node("p","ai-tags",job.copy.hashtags));
+          const actions=node("div","ai-actions");
+          const publish=node("button","primary","Review & publish");publish.type="button";publish.onclick=()=>openReview(job.id);actions.append(publish);
+          const copy=node("button","","Copy");copy.type="button";copy.onclick=async()=>{try{await navigator.clipboard.writeText([job.copy.title,job.copy.caption,job.copy.cta,job.copy.hashtags].filter(Boolean).join("\n\n"));copy.textContent="Copied";}catch{message("Clipboard unavailable.","error");}};actions.append(copy);
+          if(job.has_media){const download=node("a","ai-download","Download");download.href=fileURL(job);download.download=job.kind==="video"?"cruxhub-creative.mp4":"cruxhub-creative.jpg";actions.append(download);}
+          creative.append(actions);body.append(creative);
+        } else if(!job.reply&&!job.error) body.append(node("p","ai-reply",job.status==="failed"?"Generation failed. Try again.":"Response unavailable."));
       }
-      if(job.copy) {
-        for(const k of ["title","caption","cta"]) el(k).value = job.copy[k] || "";
-        el("tags").value = job.copy.hashtags || "";
-        el("visual-prompt").textContent = job.copy.visual_prompt || "";
-      }
-      message(job.error || "",job.error?"error":"info");
+      row.append(body);turn.append(row);
+      if(old)old.node.replaceWith(turn);else el("turns").append(turn);
+      turnNodes.set(job.id,{node:turn,sig});changed=true;
     }
-    if (job.copy && job.status !== "running") targets();
-    // Failed jobs have no copy to discard; allow a new generation.
-    controls();
+    el("empty").hidden=Boolean(records.length);
+    if(changed&&(before<120||records.length===1))requestAnimationFrame(scrollThread);
   }
-  function selectJob(id) {
-    show(records.find(j=>j.id===id));
-    el("history").value = id || "";
+  function openReview(id) {
+    if(publishing||transfer||!active())return;
+    const job=records.find(j=>j.id===id);
+    if(!job?.copy||job.status==="running")return;
+    clearView();result=job;
+    mediaReady=!job.has_media;
+    el("privacy").value="private";el("kids").value="";
+    el("targets").replaceChildren();
+    for(const k of ["title","caption","cta"])el(k).value=job.copy[k]||"";
+    el("tags").value=job.copy.hashtags||"";
+    el("results").hidden=el("delivery").hidden=false;
+    el("preview").hidden=!job.has_media;
+    if(job.has_media)el("preview").append(makeMedia(job,true));
+    targets();el("review").showModal();
   }
-  el("history").onchange = () => selectJob(el("history").value);
-  async function update(preferred) {
-    if (!active()) return;
-    const e = epoch, space = scope;
-    const state = await api("ai/jobs",undefined,space);
-    if (e!==epoch || !active() || !state) return;
-    enabled = state.enabled; videoEnabled = state.video_enabled;
-    records = state.jobs;
-    models = state.models || {};
-    videoOptions = state.video_options || defaultVideoOptions;
-    const id = preferred || result?.id || records.at(-1)?.id;
-    el("history-label").hidden = records.length<2;
-    el("history").replaceChildren(...records.map((j,i)=>new Option((j.copy?.title || j.kind+" creative")+" · "+j.status,j.id)));
-    selectJob(records.some(j=>j.id===id) ? id : records.at(-1)?.id);
-    if (!enabled) message("AI Studio is not enabled for your account. Ask your administrator to configure OneInfer.","info");
-    controls();
-    clearTimeout(timer);
-    if(records.some(j=>j.status==="running") && page==="agent") {
-      timer=setTimeout(()=>update().catch(err=>{if(active()) {message(err.message,"error"); timer=setTimeout(()=>window.aiOpen(),5000);}}),3000);
-    }
+  el("close-review").onclick=()=>{if(!publishing&&!transfer)clearView();};
+  el("review").addEventListener("cancel",e=>{e.preventDefault();if(!publishing&&!transfer)clearView();});
+  async function update() {
+    if(!active())return;
+    const e=epoch,space=scope;
+    const state=await api("ai/jobs",undefined,space);
+    if(e!==epoch||!active()||!state)return;
+    enabled=state.enabled;videoEnabled=state.video_enabled;records=state.jobs;
+    renderTurns();
+    if(result&&!records.some(j=>j.id===result.id)&&!publishing&&!transfer)clearView();
+    if(!enabled)message("AI Agent is not enabled for your account. Ask your administrator to configure OneInfer.");
+    controls();clearTimeout(timer);
+    if(records.some(j=>j.status==="running")&&page==="agent")timer=setTimeout(()=>update().catch(err=>{if(active()){message(err.message,"error");timer=setTimeout(window.aiOpen,5000);}}),2000);
   }
-  window.aiOpen = () => {
-    if(scope !== workspaceId) {window.aiReset();scope=workspaceId;}
-    if(mediaFailed && result?.has_media) {
-      const media=el("preview").firstElementChild;
-      if(media){mediaFailed=false;media.src=fileURL(result);if(result.kind==="video") media.load();}
-    }
-    update().catch(err=>{if(active())message(err.message,"error");});
-  };
-  el("form").onsubmit = async e => {
+  window.aiOpen=()=>{if(scope!==workspaceId){window.aiReset();scope=workspaceId;}update().catch(err=>{if(active())message(err.message,"error");});};
+  el("form").onsubmit=async e=>{
     e.preventDefault();
-    if(!active() || loading || !enabled || !el("consent").checked || el("generate").disabled) return;
-    const opts = {prompt:el("prompt").value.trim(),kind:kind(),ratio:el("ratio").value,tone:el("tone").value,
-                  duration:Number(el("duration").value),audio:el("audio").checked,confirmed:true};
-    if(opts.prompt.length<5) return message("Enter a creative brief of at least five characters.","error");
-    if(!await askAction("Generate "+opts.kind+" content with OneInfer? This can consume credits even if the result fails.")) return;
-    if(!active() || loading) return;
-    const fingerprint = JSON.stringify(opts);
-    if(pendingFingerprint!==fingerprint || !pendingNonce) {
-      pendingFingerprint=fingerprint;pendingNonce=crypto.randomUUID();
-    }
-    loading=true;controls();message("");
-    const space=scope,e0=epoch;
+    if(!active()||loading||!enabled||el("generate").disabled)return;
+    const prompt=el("prompt").value.trim();
+    if(!prompt)return;
+    const e0=epoch,space=scope;
+    loading=true;controls();
     try {
-      const job=await api("ai/generate",{...opts,nonce:pendingNonce},space);
-      if(e0!==epoch || !active()) return;
-      pendingNonce=pendingFingerprint=undefined;
-      records.push(job);
-      show(job);
-      await update(job.id);
-    } catch(err) {
-      if(e0===epoch && active()) {
-        message(err instanceof TypeError?"Connection interrupted. Reopen AI Studio to check whether generation started before retrying.":err.message,"error");
-        // Keep the nonce for ambiguous network failures. Explicit rejections are safe to reattempt.
-        if(!(err instanceof TypeError)) pendingNonce=pendingFingerprint=undefined;
+      if(!consentGranted){
+        if(!await askAction("Enable AI chat in this workspace for this session? Each message you send may use OneInfer text, image or video credits based on the request. Do not share confidential information. Nothing is published automatically."))return;
+        if(epoch!==e0||!active())return;
+        consentGranted=true;
       }
-    } finally {if(e0===epoch){loading=false;controls();}}
+      if(epoch!==e0||!active())return;
+      const opts={prompt,kind:"auto",ratio:"1:1",tone:"Professional",duration:4,audio:true,confirmed:true};
+      const fingerprint=JSON.stringify(opts);
+      if(pendingFingerprint!==fingerprint||!pendingNonce){pendingFingerprint=fingerprint;pendingNonce=crypto.randomUUID();}
+      message("");
+      const job=await api("ai/generate",{...opts,nonce:pendingNonce},space);
+      if(epoch!==e0||!active())return;
+      pendingNonce=pendingFingerprint=undefined;
+      if(el("prompt").value.trim()===prompt)el("prompt").value="";
+      if(!records.some(j=>j.id===job.id))records.push({...job,prompt:job.prompt||prompt});
+      renderTurns();requestAnimationFrame(scrollThread);await update();
+    }catch(err){
+      if(epoch===e0&&active()){
+        message(err instanceof TypeError?"Connection interrupted. Retry the same message to avoid duplicate generation.":err.message,"error");
+        if(!(err instanceof TypeError))pendingNonce=pendingFingerprint=undefined;
+      }
+    }finally{if(epoch===e0){loading=false;controls();}}
   };
-  el("targets").onchange = deliveryNote;
-  for(const name of ["caption","tags","cta","title","privacy","kids"]) el(name).oninput=()=>{if(result) deliveryNote();};
-  el("copy").onclick=async()=>{
-    try {await navigator.clipboard.writeText([el("title").value,combined()].filter(Boolean).join("\n\n"));message("Creative copy copied.","success");}
-    catch{message("Clipboard unavailable. Select and copy the text fields manually.","error");}
-  };
-  el("discard").onclick=async()=>{
-    if(!result || !active() || publishing || transfer || !await askAction("Discard this temporary creative?")) return;
-    const id=result.id, e=epoch;
-    try {await api("ai/discard/"+id,{},scope);if(epoch===e&&active()){clearView();await update();}}
-    catch(err){if(epoch===e&&active())message(err.message,"error");}
-  };
+  el("targets").onchange=deliveryNote;
+  for(const name of ["caption","tags","cta","title","privacy","kids"])el(name).oninput=()=>{if(result)deliveryNote();};
   async function generatedFile(job, space) {
     if (!job.has_media) return null;
     const r=await fetch("/ai/media/"+encodeURIComponent(job.id)+"?workspace="+encodeURIComponent(space));
@@ -285,7 +252,7 @@
     if(blob.type.split(";")[0]!==type) throw Error("Unexpected media format. Generate again.");
     return new File([blob],video?"cruxhub-creative.mp4":"cruxhub-creative.jpg",{type});
   }
-  el("activity").onclick=()=>{tab("history");refresh().catch(()=>{});};
+  el("activity").onclick=()=>{clearView();tab("history");refresh().catch(()=>{});};
   el("publish").onclick=async()=>{
     if(!result || !active() || publishing || transfer || el("publish").disabled) return;
     const job=result, e=epoch, space=scope, d=deliveryState();
@@ -341,9 +308,9 @@
       field("privacy").value=el("privacy").value;
       field("kids").value=el("kids").value;
       if(file) field("file").files=files.files;
-      tab("compose");visual();preview();
+      clearView();tab("compose");visual();preview();
       note("AI creative imported. Review content, destinations and publish settings before submitting.","success");
-    } catch(err) {if(epoch===e&&active())message(err.message,"error");}
+    } catch(err) {if(epoch===e&&active())publishFeedback(err.message,"error");}
     finally {if(epoch===e){transfer=false;if(result&&active())deliveryNote();}}
   };
   window.aiReset();

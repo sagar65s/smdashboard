@@ -45,15 +45,12 @@ Preserve your existing .env, Firebase JSON secret, Firestore project and CRUX_VA
 
 Use your configured public HTTPS origin to open the dashboard. Localhost is only the health check when the app expects a different public origin. See DOCKER.md for Firebase Admin JSON setup, HTTPS forwarding and secret mounting. Do not run a second scheduler pointed at the production database.
 
-## 3. Generate and publish
-- Sign in to a workspace and open **AI Studio** in the left navigation.
-- Enter your brief, output type (image/video/text), tone, aspect ratio and video options. Check your credit consent and click Generate creative, then confirm.
-- Review the generated title, caption, hashtags, CTA, visual prompt and media. You can change the copy, download the media, or discard the result. Recent jobs are available for about an hour after completion, within the same workspace.
-- The agent follows the language of your prompt automatically. Choose a generated creative from the recent results and review its media preview.
-- Select compatible connected social accounts, set YouTube visibility and Made for Kids if applicable, then press **Publish now** and confirm. The selected media and edited caption, CTA and hashtags are queued directly from AI Studio. Activity shows delivery results. Retrying identical content for the same creative and destinations reuses the same request ID.
-- For scheduling, saving drafts or advanced media edits, choose **Open in Compose for scheduling or edits**. Existing unsaved Compose content is replaced only after confirmation.
-
-Image results cannot be sent to YouTube because the current integration only supports YouTube video uploads. Text-only results cannot be sent to Instagram or YouTube. AI Studio disables these destinations with an explanation; generate video for YouTube or choose supported accounts. Existing manual composer constraints still apply. The AI integration does not alter the social API approval status.
+## 3. Chat and publish
+- Sign in to a workspace and open **AI Agent**. Type a message, then press Enter or Send. Shift+Enter adds a line break.
+- Confirm OneInfer credit usage once per workspace session; subsequent messages are sent directly. Every message may consume credits. The agent interprets the prompt, answers questions, or creates a text post, image or video. Specify tone, aspect ratio, duration or language in the message itself. Video is subject to the configured model settings and daily video limit.
+- Follow up in the conversation (for example, "Make the caption shorter" or "Regenerate the image in landscape"). The model sees up to five previous completed turns from the current workspace. Media revisions regenerate from the description, not the previous image pixels.
+- Each creative appears in its own conversation turn. Use **Review & publish** to edit the content, select accounts, set YouTube options if needed, and confirm publishing. Choose **Schedule / advanced edits** to transfer it to Compose.
+- Nothing is automatically published. Conversation results are temporary: the process retains them for about an hour after completion. Download media or save a post if you want to keep it. YouTube supports video uploads; Instagram requires media. Existing platform approval and publishing limits still apply.
 
 ## 4. Errors and limits
 - Unconfigured key: generation is disabled, existing social functions continue.
