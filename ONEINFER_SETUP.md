@@ -47,12 +47,13 @@ Use your configured public HTTPS origin to open the dashboard. Localhost is only
 
 ## 3. Generate and publish
 - Sign in to a workspace and open **AI Studio** in the left navigation.
-- Enter your brief, output type (image/video/text), language, tone, aspect ratio and video options. Check your credit consent and click Generate creative, then confirm.
+- Enter your brief, output type (image/video/text), tone, aspect ratio and video options. Check your credit consent and click Generate creative, then confirm.
 - Review the generated title, caption, hashtags, CTA, visual prompt and media. You can change the copy, download the media, or discard the result. Recent jobs are available for about an hour after completion, within the same workspace.
-- Select compatible social accounts and press **Use in composer**. This attaches the media and combines caption, CTA and hashtags. Existing unsaved Compose content is replaced only after confirmation.
-- Review your post and platform settings (especially YouTube visibility and Made for Kids), then Save draft, Schedule or Publish and confirm.
+- The agent follows the language of your prompt automatically. Choose a generated creative from the recent results and review its media preview.
+- Select compatible connected social accounts, set YouTube visibility and Made for Kids if applicable, then press **Publish now** and confirm. The selected media and edited caption, CTA and hashtags are queued directly from AI Studio. Activity shows delivery results. Retrying identical content for the same creative and destinations reuses the same request ID.
+- For scheduling, saving drafts or advanced media edits, choose **Open in Compose for scheduling or edits**. Existing unsaved Compose content is replaced only after confirmation.
 
-Image results cannot be sent to YouTube because the project's Community Posts API access has not been granted. Text-only results cannot be sent to Instagram or YouTube. AI Studio disables these destinations with an explanation; generate video for YouTube or choose supported accounts. Existing manual composer constraints still apply. The AI integration does not alter the social API approval status.
+Image results cannot be sent to YouTube because the current integration only supports YouTube video uploads. Text-only results cannot be sent to Instagram or YouTube. AI Studio disables these destinations with an explanation; generate video for YouTube or choose supported accounts. Existing manual composer constraints still apply. The AI integration does not alter the social API approval status.
 
 ## 4. Errors and limits
 - Unconfigured key: generation is disabled, existing social functions continue.

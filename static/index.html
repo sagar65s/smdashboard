@@ -208,9 +208,8 @@
                 <label><input type="radio" name="kind" value="text"/><span>Text</span><small>Copy only</small></label>
               </div>
             </fieldset>
-            <div class="ai-pair">
+            <div>
               <label>Tone<select id="ai-tone"><option>Professional</option><option>Friendly</option><option>Bold</option><option>Minimal</option><option>Storytelling</option></select></label>
-              <label>Language<select id="ai-language"><option>English</option><option>Tamil</option><option>Tanglish</option><option>Same as prompt</option></select></label>
             </div>
             <div class="ai-pair" id="ai-media-settings">
               <label>Aspect ratio<select id="ai-ratio"><option value="1:1">Square · 1:1</option><option value="9:16">Portrait · 9:16</option><option value="16:9">Landscape · 16:9</option></select></label>
@@ -224,7 +223,7 @@
           <div class="ai-output">
             <div class="card ai-stage">
               <div class="ai-stage-head"><h2>Creative preview</h2><span id="ai-status" role="status">Ready</span></div>
-              <label id="ai-history-label" hidden>Recent creatives<select id="ai-history"></select></label>
+              <label id="ai-history-label" hidden>Choose generated creative<select id="ai-history"></select></label>
               <div id="ai-empty" class="ai-empty"><div class="ai-orbit" aria-hidden="true"><b>✦</b></div><p>Your generated content will appear here.</p></div>
               <div id="ai-loading" class="ai-loading" hidden><div class="ai-spinner" aria-hidden="true"></div><p id="ai-progress" role="status">Generating</p><small>Video generation can take several minutes.</small></div>
               <div id="ai-preview" class="ai-preview" hidden></div>
@@ -238,11 +237,23 @@
               </div>
             </div>
             <div class="card" id="ai-delivery" hidden>
-              <h2>Send to composer</h2>
-              <p class="compose-help">Choose compatible accounts. Review captions, visibility and scheduling in Compose.</p>
+              <h2>Publish this creative</h2>
+              <p class="compose-help" id="ai-media-summary"></p>
               <div id="ai-targets" class="ai-targets"></div>
-              <button id="ai-compose" class="primary" type="button">Use in composer →</button>
-              <p class="compose-help" id="ai-delivery-note"></p>
+              <div id="ai-youtube-settings" hidden>
+                <h3>YouTube settings</h3>
+                <div class="ai-pair">
+                  <label>Visibility<select id="ai-privacy"><option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option></select></label>
+                  <label>Made for kids<select id="ai-kids"><option value="">Choose an option</option><option value="yes">Yes, made for kids</option><option value="no">No, not made for kids</option></select></label>
+                </div>
+              </div>
+              <p class="compose-help" id="ai-delivery-note" aria-live="polite"></p>
+              <button id="ai-publish" class="primary" type="button" disabled>Publish now</button>
+              <div id="ai-publish-feedback" class="inline-message" role="status" aria-live="polite" hidden></div>
+              <div class="ai-publish-actions">
+                <button id="ai-activity" type="button" hidden>View Activity</button>
+                <button id="ai-compose" type="button">Open in Compose for scheduling or edits</button>
+              </div>
             </div>
           </div>
         </div>

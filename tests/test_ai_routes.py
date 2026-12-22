@@ -58,7 +58,7 @@ class AgentRoutes(unittest.TestCase):
             self.assertEqual(c.post("/ai/generate",json={}).status_code,403)
         self.assertEqual(c.post("/ai/generate",json={"prompt":"not confirmed"}).status_code,400)
         with patch.object(a,"start",new=AsyncMock(return_value={"id":"a"*32,"kind":"text","status":"running","stage":"Working","error":"","copy":None,"media":None})) as start:
-            request={"prompt":"Launch campaign","kind":"text","ratio":"1:1","tone":"Professional","language":"English","duration":5,"audio":False,"nonce":"a"*32,"confirmed":True}
+            request={"prompt":"Launch campaign","kind":"text","ratio":"1:1","tone":"Professional","duration":5,"audio":False,"nonce":"a"*32,"confirmed":True}
             invalid_video=request|{"kind":"video","ratio":"1:1","duration":10}
             self.assertEqual(c.post("/ai/generate",json=invalid_video).status_code,400)
             start.assert_not_awaited()

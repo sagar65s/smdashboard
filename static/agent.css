@@ -43,7 +43,13 @@
 .ai-targets label:has(input:disabled) { opacity:.62; }
 .ai-targets span { min-width:0; overflow-wrap:anywhere; }
 .ai-targets small { display:block; color:var(--muted); margin-top:4px; }
-#ai-compose { width:100%; }
+#ai-publish { width:100%; }
+#ai-youtube-settings { border-top:1px solid var(--border); padding-top:12px; }
+#ai-youtube-settings h3 { font-size:14px; margin:0 0 12px; }
+#ai-publish-feedback { margin-top:12px; overflow-wrap:anywhere; }
+.ai-publish-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.ai-publish-actions button { flex:1 1 auto; white-space:normal; }
+#ai-media-summary { overflow-wrap:anywhere; }
 #agent [hidden] { display:none!important; }
 @media(max-width:920px) { .ai-grid { grid-template-columns:1fr; } }
 @media(max-width:480px) { #agent .card { padding:15px; } .ai-pair { grid-template-columns:1fr; gap:0; } .ai-head { flex-wrap:wrap; } }

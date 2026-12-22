@@ -150,4 +150,4 @@ Compose supports one JPG, PNG or MP4 up to 100 MB. For all six select an MP4 up 
 Check the homepage, sign up, verify the email link and sign in, open My workspace and connect one channel. Save a draft and check it after a redeploy to verify persistence. Review any pending posts before retrying them.
 
 ## AI Studio (optional)
-See ONEINFER_SETUP.md. Generate editable text, a single image or a short video, review and send it to the existing composer. The integration uses OneInfer server-side and never publishes automatically. YouTube image/text Community Posts still require separate pilot access.
+See ONEINFER_SETUP.md. Generate editable text, a single image or a short video, review the preview, select connected accounts and publish directly in AI Studio. The prompt determines the language. Compose remains available for scheduling and advanced edits. The integration uses OneInfer server-side and never publishes automatically. YouTube image/text Community Posts still require separate pilot access.

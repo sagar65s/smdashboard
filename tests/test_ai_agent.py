@@ -15,7 +15,7 @@ import ai_agent as a
 
 
 COPY = json.dumps({"title":"Sunrise","caption":"Start your morning fresh.","hashtags":["coffee","#Morning"],"cta":"Try it today","visual_prompt":"A cup of coffee beside a sunlit window."})
-OPTS = {"prompt":"Create a coffee campaign","kind":"image","ratio":"1:1","tone":"Friendly","language":"English","duration":5,"audio":False,"nonce":"a"*32,"confirmed":True}
+OPTS = {"prompt":"Create a coffee campaign","kind":"image","ratio":"1:1","tone":"Friendly","duration":5,"audio":False,"nonce":"a"*32,"confirmed":True}
 def mp4():
     return b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00\x00\x00\x00\x08moov\x00\x00\x00\x08mdat"
 
@@ -26,6 +26,11 @@ class Validation(unittest.TestCase):
         for diff in ({"confirmed":False},{"duration":"5"},{"kind":"audio"},{"prompt":"x"*1801},{"audio":1},{"ratio":"bad"}):
             with self.subTest(diff=diff),self.assertRaises(a.AgentError):
                 a.validate_options(OPTS|diff)
+
+    def test_language_is_inferred_from_brief(self):
+        options=a.validate_options(OPTS|{"prompt":"தமிழில் ஒரு விளம்பரம் எழுதுங்கள்"})
+        self.assertNotIn("language",options)
+        self.assertEqual(a.validate_options(OPTS|{"language":"legacy"}) ,a.validate_options(OPTS))
 
     def test_parse_copy(self):
         brief=a.parse_copy("```json\n"+COPY+"\n```")
