@@ -90,11 +90,16 @@ async def security(req: Request, call_next):
         return JSONResponse(
             {"detail": "Open dashboard at configured PUBLIC_BASE_URL"}, 403
         )
-    if req.method == "POST" and req.url.path != "/posts" and (
+    if req.method == "POST" and req.url.path not in ("/posts", "/ai/generate") and (
         not req.headers.get("content-length", "").isdigit()
         or int(req.headers["content-length"]) > 8192
     ):
         return JSONResponse({"detail": "Request too large"}, 413)
+    if req.method == "POST" and req.url.path == "/ai/generate" and (
+        not req.headers.get("content-length", "").isdigit()
+        or int(req.headers["content-length"]) > (50_065_536 if req.headers.get("content-type","").startswith("multipart/form-data") else 8192)
+    ):
+        return JSONResponse({"detail": "AI attachment too large (max 50 MB)"}, 413)
     if req.method == "POST" and (
         not req.headers.get("content-length", "").isdigit()
         or int(req.headers["content-length"]) > 106000000
@@ -1130,8 +1135,21 @@ async def ai_generate(r: Request):
     owner_id, space_id, email = ai_context(r)
     require(ai_agent.available(email), "AI Studio is not enabled for your account.", 403)
     try:
-        options = ai_agent.validate_options(await json_object(r))
-        result = await ai_agent.start(owner_id,space_id,options)
+        if r.headers.get("content-type","").startswith("multipart/form-data"):
+            async with r.form(max_files=1,max_fields=1,max_part_size=8192) as f:
+                try:
+                    body = json.loads(f.get("options",""))
+                except (ValueError,TypeError):
+                    raise ai_agent.AgentError("Invalid attachment request.") from None
+                options = ai_agent.validate_options(body)
+                upload = f.get("attachment")
+                require(getattr(upload,"filename",None), "Choose a photo or MP4 attachment.")
+                raw = await upload.read(ai_agent.MAX_MEDIA+1)
+                require(len(raw)<=ai_agent.MAX_MEDIA, "Attachment exceeds 50 MB.",413)
+                result = await ai_agent.start(owner_id,space_id,options,(raw,upload.filename))
+        else:
+            options = ai_agent.validate_options(await json_object(r))
+            result = await ai_agent.start(owner_id,space_id,options)
         return ai_agent.snapshot(result)
     except ai_agent.AgentError as exc:
         raise HTTPException(400,str(exc)) from None
@@ -1143,6 +1161,15 @@ async def ai_media(job_id: str, r: Request):
     result = next((j for j in ai_agent.owned_jobs(owner_id,space_id) if j["id"]==job_id),None)
     require(result and result.get("media") and result["media"].is_file(), "Creative preview expired or unavailable.",404)
     path = result["media"]
+    return FileResponse(path,media_type="video/mp4" if path.suffix==".mp4" else "image/jpeg")
+
+
+@app.get("/ai/attachment/{job_id}")
+async def ai_attachment(job_id: str, r: Request):
+    owner_id, space_id, _ = ai_context(r)
+    result = next((j for j in ai_agent.owned_jobs(owner_id,space_id) if j["id"]==job_id),None)
+    require(result and result.get("attachment") and result["attachment"].is_file(), "Attachment expired or unavailable.",404)
+    path = result["attachment"]
     return FileResponse(path,media_type="video/mp4" if path.suffix==".mp4" else "image/jpeg")
 
 

@@ -73,3 +73,28 @@
   .ai-suggestions button{padding:8px 10px}
 }
 @media(prefers-reduced-motion:reduce){.ai-spinner{animation:none}}
+
+.ai-composer-tools{display:flex;align-items:center;gap:9px}
+#ai-attach{display:grid;place-items:center;width:33px;height:33px;padding:0;margin:0;border-radius:9px;background:var(--surface);font-size:21px;line-height:1}
+.ai-attachment-preview{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:7px;margin-bottom:6px;max-width:100%;width:max-content}
+.ai-attach-thumb{width:52px;height:44px;object-fit:contain;background:#131624;border-radius:6px;flex-shrink:0}
+.ai-attach-info{display:grid;gap:3px;min-width:0}
+.ai-attach-info strong{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+.ai-attach-info small{font-size:11px;color:var(--muted)}
+.ai-attach-remove{flex-shrink:0;font-size:18px;padding:4px 8px;margin:0}
+.ai-chat-attachment{display:grid;gap:6px;max-width:260px;margin-top:8px}
+.ai-chat-attachment img,.ai-chat-attachment video{width:100%;max-height:180px;object-fit:contain;background:#131624;border-radius:9px}
+.ai-chat-attachment small{overflow-wrap:anywhere;color:var(--muted);font-size:11px}
+.ai-chat-attachment button{font-size:12px;white-space:normal;margin:0}
+.ai-composer.ai-dragging{outline:2px dashed var(--accent-text)}
+@media(max-width:700px){.ai-attach-info strong{max-width:150px}.ai-chat-attachment{max-width:210px}}
+
+#ai-search-dialog{width:min(560px,calc(100% - 32px));padding:20px;border-radius:18px;}
+.ai-search-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;}
+.ai-search-head h2{margin:0;font-size:19px;}
+#ai-search-close{padding:6px 12px;}
+#ai-search-input{width:100%;margin:0 0 10px;}
+#ai-search-results{max-height:min(50vh,350px);overflow:auto;display:grid;gap:5px;}
+#ai-search-results button{width:100%;text-align:left;display:grid;gap:4px;padding:12px;white-space:normal;overflow-wrap:anywhere;}
+#ai-search-results button small{color:var(--muted);font-weight:normal;}
+#ai-search-results p,.ai-search-note{font-size:12px;color:var(--muted);margin:12px 0 0;}

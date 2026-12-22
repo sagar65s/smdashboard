@@ -4,7 +4,54 @@
   let scope, result, records = [], enabled = false, videoEnabled = false;
   let loading = false, transfer = false, publishing = false, mediaReady = false, consentGranted = false, timer, pendingNonce, pendingFingerprint;
   const receipts = new Map(), turnNodes = new Map();
-  let epoch = 0;
+  let attachment=null, attachmentURL;
+  let epoch = 0, chatId = null, updateSequence=0;
+  const LEGACY_CHAT="0".repeat(32);
+  const chatOf=j=>j.conversation_id||LEGACY_CHAT;
+  const currentTurns=()=>records.filter(j=>chatOf(j)===chatId);
+  const newId=()=>crypto.randomUUID().replaceAll("-","");
+  const historyLocked=()=>loading||transfer||publishing;
+  function groups() {
+    const chats=new Map();
+    for(const j of records){
+      const id=chatOf(j);
+      if(!chats.has(id))chats.set(id,{id,title:(j.prompt||j.attachment_name||"Untitled chat").trim().replace(/\s+/g," "),jobs:[],last:0});
+      const c=chats.get(id);c.jobs.push(j);c.last=records.indexOf(j);
+    }
+    return [...chats.values()].sort((a,b)=>b.last-a.last);
+  }
+  function selectChat(id) {
+    if(!active()||historyLocked())return;
+    if(id===chatId){if(el("search-dialog").open)el("search-dialog").close();closeMenu();return;}
+    if((el("prompt").value.trim()||attachment)&&!window.confirm("Discard the unsent message and switch chats?"))return;
+    chatId=id;pendingNonce=pendingFingerprint=undefined;
+    clearAttachment();el("prompt").value="";clearView();message("");
+    if(el("search-dialog").open)el("search-dialog").close();
+    closeMenu();renderTurns();renderHistory();requestAnimationFrame(scrollThread);el("prompt").focus();
+  }
+  function renderHistory(){
+    const list=el("history-list"), chats=groups();
+    list.replaceChildren();
+    for(const c of chats){
+      const b=node("button","",c.title);b.type="button";b.title=c.title;
+      b.setAttribute("aria-current",String(c.id===chatId));b.disabled=historyLocked();
+      b.onclick=()=>selectChat(c.id);list.append(b);
+    }
+    if(!chats.length)list.append(node("p","","No recent chats"));
+    if(el("search-dialog").open)renderSearch();
+  }
+  function renderSearch(){
+    const q=el("search-input").value.trim().toLowerCase();
+    const list=el("search-results");list.replaceChildren();
+    const chats=groups().filter(c=>!q||c.jobs.some(j=>[j.prompt,j.reply,j.attachment_name,j.copy?.title,j.copy?.caption,j.copy?.hashtags,j.copy?.cta].some(v=>String(v||"").toLowerCase().includes(q))));
+    for(const c of chats){
+      const b=node("button","");b.type="button";b.disabled=historyLocked();
+      const match=q?c.jobs.find(j=>[j.prompt,j.reply,j.attachment_name,j.copy?.title,j.copy?.caption,j.copy?.hashtags,j.copy?.cta].some(v=>String(v||"").toLowerCase().includes(q))):c.jobs.at(-1);
+      b.append(node("strong","",c.title),node("small","",(match?.prompt||match?.reply||"Conversation").slice(0,110)));
+      b.onclick=()=>selectChat(c.id);list.append(b);
+    }
+    if(!chats.length)list.append(node("p","",q?"No matching conversations.":"No recent conversations."));
+  }
   const active = () => scope === workspaceId && Boolean(data) && !switching;
   function message(text, type = "info") {
     el("message").textContent = text;
@@ -13,9 +60,16 @@
   }
   function controls() {
     const busy = loading || records.some(j=>j.status==="running");
+    el("new-chat").disabled = !active() || historyLocked();
+    $("rail-search").disabled = !workspaceId || historyLocked();
+    for(const b of el("history-list").querySelectorAll("button")) b.disabled=historyLocked();
+    for(const b of el("search-results").querySelectorAll("button")) b.disabled=historyLocked();
     el("provider").dataset.ready = String(enabled);
     el("provider").title = enabled ? "OneInfer configured" : "OneInfer is not enabled";
     el("generate").disabled = !enabled || busy || publishing;
+    el("attach").disabled = busy || publishing || !enabled;
+    el("file").disabled = el("attach").disabled;
+    const remove=el("attachment-preview").querySelector("button");if(remove)remove.disabled=busy;
     el("generate").textContent = busy ? "…" : "↑";
     el("generate").title = busy ? "Waiting for response" : "Send message";
     el("prompt").placeholder = busy ? "Waiting for the agent…" : "Message the AI Agent…";
@@ -27,6 +81,30 @@
   el("prompt").onkeydown=e=>{
     if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!el("generate").disabled)el("form").requestSubmit();}
   };
+  function clearAttachment() {
+    if(attachmentURL)URL.revokeObjectURL(attachmentURL);
+    attachmentURL=undefined;attachment=null;el("file").value="";
+    el("attachment-preview").replaceChildren();el("attachment-preview").hidden=true;
+  }
+  function chooseAttachment(file) {
+    if(!file||!active()||el("attach").disabled)return;
+    const ext=file.name.split(".").pop().toLowerCase(), video=ext==="mp4";
+    if(!["jpg","jpeg","png","webp","mp4"].includes(ext))return message("Attach a JPG, PNG, WEBP or MP4 file.","error");
+    if(!file.size||file.size>(video?50_000_000:20_000_000))return message("Choose a non-empty photo up to 20 MB or MP4 up to 50 MB.","error");
+    clearAttachment();pendingNonce=pendingFingerprint=undefined;attachment=file;
+    attachmentURL=URL.createObjectURL(file);
+    const preview=node(video?"video":"img","ai-attach-thumb");
+    if(video){preview.muted=true;preview.preload="metadata";}else preview.alt="Selected photo";
+    preview.src=attachmentURL;
+    const info=node("div","ai-attach-info");info.append(node("strong","",file.name),node("small","",(file.size<1_000_000?Math.max(1,Math.round(file.size/1000))+" KB":(file.size/1_000_000).toFixed(1)+" MB")+" · "+(video?"Video":"Photo")));
+    const remove=node("button","ai-attach-remove","×");remove.type="button";remove.setAttribute("aria-label","Remove attachment");remove.onclick=()=>{clearAttachment();pendingNonce=pendingFingerprint=undefined;message("");};
+    el("attachment-preview").append(preview,info,remove);el("attachment-preview").hidden=false;message("");controls();el("prompt").focus();
+  }
+  el("attach").onclick=()=>el("file").click();
+  el("file").onchange=()=>{const file=el("file").files[0];el("file").value="";chooseAttachment(file);};
+  el("form").addEventListener("dragover",e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();if(!el("attach").disabled)el("form").classList.add("ai-dragging");}});
+  el("form").addEventListener("dragleave",e=>{if(!el("form").contains(e.relatedTarget))el("form").classList.remove("ai-dragging");});
+  el("form").addEventListener("drop",e=>{if(e.dataTransfer.files.length){e.preventDefault();el("form").classList.remove("ai-dragging");if(e.dataTransfer.files.length!==1)return message("Attach one photo or video per message.","error");chooseAttachment(e.dataTransfer.files[0]);}});
   function clearView() {
     result=undefined;mediaReady=false;
     publishFeedback("");
@@ -35,13 +113,14 @@
     if(el("review").open) el("review").close();
   }
   window.aiReset=()=>{
-    clearTimeout(timer);epoch++;scope=undefined;records=[];
+    clearTimeout(timer);epoch++;scope=undefined;records=[];chatId=null;
+    if(el("search-dialog").open)el("search-dialog").close();
     enabled=videoEnabled=loading=transfer=publishing=mediaReady=consentGranted=false;
     receipts.clear();turnNodes.clear();pendingNonce=pendingFingerprint=undefined;
-    el("form").reset();el("turns").replaceChildren();el("empty").hidden=false;
-    clearView();message("");controls();
+    clearAttachment();el("form").reset();el("turns").replaceChildren();el("empty").hidden=false;
+    clearView();message("");renderHistory();controls();
   };
-  function fileURL(j) { return "/ai/media/" + encodeURIComponent(j.id) + "?workspace=" + scope; }
+  function fileURL(j, space=scope) { return "/ai/"+(j.original?"attachment":"media")+"/" + encodeURIComponent(j.id) + "?workspace=" + encodeURIComponent(space); }
   function combined() {
     return [el("caption").value.trim(), el("cta").value.trim(), el("tags").value.trim()].filter(Boolean).join("\n\n");
   }
@@ -79,7 +158,7 @@
     const privacy = youtube ? el("privacy").value : "private";
     const kids = youtube ? el("kids").value : "";
     const ids = accounts.map(a=>a.id).sort((a,b)=>a-b);
-    const fingerprint = JSON.stringify([scope,result.id,ids,title,caption,privacy,kids]);
+    const fingerprint = JSON.stringify([scope,result.id,Boolean(result.original||result.reused_attachment),ids,title,caption,privacy,kids]);
     return {accounts,caption,title,youtube,privacy,kids,ids,fingerprint,error,settingsError,limit,charCount};
   }
   function deliveryNote() {
@@ -132,7 +211,7 @@
       m.addEventListener(video?"loadedmetadata":"load",()=>{if(result?.id===job.id&&active()){mediaReady=true;deliveryNote();}});
       m.onerror=()=>{if(result?.id===job.id&&active()){mediaReady=false;deliveryNote();publishFeedback("Media preview is unavailable or expired.","error");}};
     } else {
-      m.addEventListener(video?"loadedmetadata":"load",()=>{if(active()&&page==="agent"&&records.at(-1)?.id===job.id)requestAnimationFrame(scrollThread);},{once:true});
+      m.addEventListener(video?"loadedmetadata":"load",()=>{if(active()&&page==="agent"&&currentTurns().at(-1)?.id===job.id)requestAnimationFrame(scrollThread);},{once:true});
       m.onerror=()=>{m.hidden=true;const hint=document.createElement("p");hint.textContent="Media preview unavailable or expired.";m.parentElement?.append(hint);};
     }
     m.src=fileURL(job);return m;
@@ -141,15 +220,28 @@
   function renderTurns() {
     const before=el("thread").scrollHeight-el("thread").scrollTop-el("thread").clientHeight;
     let changed=false;
-    const ids=new Set(records.map(j=>j.id));
+    const visible=currentTurns();
+    const ids=new Set(visible.map(j=>j.id));
     for(const [id,entry] of turnNodes) if(!ids.has(id)){entry.node.remove();turnNodes.delete(id);changed=true;}
-    for(const job of records) {
-      const sig=JSON.stringify([job.status,job.stage,job.kind,job.reply,job.error,job.copy,job.has_media]);
+    for(const job of visible) {
+      const sig=JSON.stringify([job.status,job.stage,job.kind,job.reply,job.error,job.copy,job.has_media,job.attachment_kind,job.attachment_name,job.reused_attachment]);
       const old=turnNodes.get(job.id);
       if(old?.sig===sig)continue;
       const turn=node("article","ai-turn");
       turn.dataset.job=job.id;
-      if(job.prompt)turn.append(node("div","ai-user",job.prompt));
+      if(job.prompt||job.attachment_kind){
+        const user=node("div","ai-user");if(job.prompt)user.append(node("div","",job.prompt));
+        if(job.attachment_kind){
+          const attached=node("div","ai-chat-attachment");
+          attached.append(makeMedia({...job,kind:job.attachment_kind,original:true}));
+          attached.append(node("small","",job.attachment_name||"Uploaded attachment"));
+          if(job.status!=="running"&&!job.reused_attachment){
+            const b=node("button","","Review uploaded media");b.type="button";b.onclick=()=>openReview(job.id,true);attached.append(b);
+          }
+          user.append(attached);
+        }
+        turn.append(user);
+      }
       const row=node("div","ai-assistant");
       row.append(node("span","ai-avatar","✦"));
       const body=node("div","ai-answer");
@@ -176,13 +268,18 @@
       if(old)old.node.replaceWith(turn);else el("turns").append(turn);
       turnNodes.set(job.id,{node:turn,sig});changed=true;
     }
-    el("empty").hidden=Boolean(records.length);
-    if(changed&&(before<120||records.length===1))requestAnimationFrame(scrollThread);
+    el("empty").hidden=Boolean(visible.length);
+    if(changed&&(before<120||visible.length===1))requestAnimationFrame(scrollThread);
   }
-  function openReview(id) {
+  function openReview(id, original=false) {
     if(publishing||transfer||!active())return;
-    const job=records.find(j=>j.id===id);
-    if(!job?.copy||job.status==="running")return;
+    let job=records.find(j=>j.id===id);
+    if(!job||job.status==="running")return;
+    if(original&&job.attachment_kind){
+      job={...job,original:true,kind:job.attachment_kind,has_media:true,
+            copy:job.kind==="text"&&job.copy?job.copy:{title:"",caption:"",cta:"",hashtags:""}};
+    }
+    if(!job.copy)return;
     clearView();result=job;
     mediaReady=!job.has_media;
     el("privacy").value="private";el("kids").value="";
@@ -198,53 +295,69 @@
   el("review").addEventListener("cancel",e=>{e.preventDefault();if(!publishing&&!transfer)clearView();});
   async function update() {
     if(!active())return;
-    const e=epoch,space=scope;
+    const e=epoch,space=scope,sequence=++updateSequence;
     const state=await api("ai/jobs",undefined,space);
-    if(e!==epoch||!active()||!state)return;
+    if(e!==epoch||sequence!==updateSequence||!active()||!state)return;
     enabled=state.enabled;videoEnabled=state.video_enabled;records=state.jobs;
-    renderTurns();
+    if(chatId===null)chatId=groups()[0]?.id||newId();
+    renderTurns();renderHistory();
     if(result&&!records.some(j=>j.id===result.id)&&!publishing&&!transfer)clearView();
     if(!enabled)message("AI Agent is not enabled for your account. Ask your administrator to configure OneInfer.");
     controls();clearTimeout(timer);
-    if(records.some(j=>j.status==="running")&&page==="agent")timer=setTimeout(()=>update().catch(err=>{if(active()){message(err.message,"error");timer=setTimeout(window.aiOpen,5000);}}),2000);
+    if(page==="agent")timer=setTimeout(()=>{if(page==="agent"&&active())update().catch(err=>{if(active()){message(err.message,"error");timer=setTimeout(()=>{if(page==="agent")window.aiOpen();},5000);}});},records.some(j=>j.status==="running")?2000:30000);
   }
   window.aiOpen=()=>{if(scope!==workspaceId){window.aiReset();scope=workspaceId;}update().catch(err=>{if(active())message(err.message,"error");});};
+  el("new-chat").onclick=()=>selectChat(newId());
+  $("rail-search").onclick=()=>{
+    if(!workspaceId||historyLocked())return;
+    if(page!=="agent")tab("agent");else closeMenu();
+    el("search-input").value="";
+    if(!el("search-dialog").open)el("search-dialog").showModal();
+    renderSearch();el("search-input").focus();
+  };
+  el("search-close").onclick=()=>el("search-dialog").close();
+  el("search-input").oninput=renderSearch;
   el("form").onsubmit=async e=>{
     e.preventDefault();
     if(!active()||loading||!enabled||el("generate").disabled)return;
-    const prompt=el("prompt").value.trim();
-    if(!prompt)return;
+    const typed=el("prompt").value.trim(), file=attachment;
+    if(!typed&&!file)return;
+    const prompt=typed||"Write a social media caption for this attachment.";
     const e0=epoch,space=scope;
-    loading=true;controls();
+    loading=true;clearTimeout(timer);++updateSequence;controls();
     try {
       if(!consentGranted){
-        if(!await askAction("Enable AI chat in this workspace for this session? Each message you send may use OneInfer text, image or video credits based on the request. Do not share confidential information. Nothing is published automatically."))return;
+        if(!await askAction("Enable AI chat in this workspace for this session? Each message you send may use OneInfer text, image or video credits based on the request. Attached photos or sampled video frames will be shared with OneInfer for analysis. Do not share confidential information. Nothing is published automatically."))return;
         if(epoch!==e0||!active())return;
         consentGranted=true;
       }
       if(epoch!==e0||!active())return;
-      const opts={prompt,kind:"auto",ratio:"1:1",tone:"Professional",duration:4,audio:true,confirmed:true};
-      const fingerprint=JSON.stringify(opts);
+      if(!chatId)chatId=newId();
+      const opts={prompt,conversation_id:chatId,kind:"auto",ratio:"1:1",tone:"Professional",duration:4,audio:true,confirmed:true};
+      const fingerprint=JSON.stringify([opts,file?[file.name,file.size,file.lastModified]:null]);
       if(pendingFingerprint!==fingerprint||!pendingNonce){pendingFingerprint=fingerprint;pendingNonce=crypto.randomUUID();}
       message("");
-      const job=await api("ai/generate",{...opts,nonce:pendingNonce},space);
+      let payload={...opts,nonce:pendingNonce};
+      if(file){const fd=new FormData();fd.set("options",JSON.stringify(payload));fd.set("attachment",file);payload=fd;}
+      const job=await api("ai/generate",payload,space);
       if(epoch!==e0||!active())return;
       pendingNonce=pendingFingerprint=undefined;
-      if(el("prompt").value.trim()===prompt)el("prompt").value="";
-      if(!records.some(j=>j.id===job.id))records.push({...job,prompt:job.prompt||prompt});
-      renderTurns();requestAnimationFrame(scrollThread);await update();
+      if(el("prompt").value.trim()===typed)el("prompt").value="";
+      if(attachment===file)clearAttachment();
+      if(!records.some(j=>j.id===job.id))records.push({...job,conversation_id:job.conversation_id||chatId,prompt:job.prompt||prompt});
+      renderTurns();renderHistory();requestAnimationFrame(scrollThread);await update();
     }catch(err){
       if(epoch===e0&&active()){
         message(err instanceof TypeError?"Connection interrupted. Retry the same message to avoid duplicate generation.":err.message,"error");
         if(!(err instanceof TypeError))pendingNonce=pendingFingerprint=undefined;
       }
-    }finally{if(epoch===e0){loading=false;controls();}}
+    }finally{if(epoch===e0){loading=false;controls();if(active()&&page==="agent"&&!records.some(j=>j.status==="running")){clearTimeout(timer);timer=setTimeout(()=>{if(page==="agent")window.aiOpen();},30000);}}}
   };
   el("targets").onchange=deliveryNote;
   for(const name of ["caption","tags","cta","title","privacy","kids"])el(name).oninput=()=>{if(result)deliveryNote();};
   async function generatedFile(job, space) {
     if (!job.has_media) return null;
-    const r=await fetch("/ai/media/"+encodeURIComponent(job.id)+"?workspace="+encodeURIComponent(space));
+    const r=await fetch(fileURL(job,space));
     if(!r.ok) throw Error("Media expired or unavailable. Generate again or download and attach your saved file.");
     const blob=await r.blob();
     if(blob.size>50_000_000 || !blob.size) throw Error("Generated media size is invalid.");

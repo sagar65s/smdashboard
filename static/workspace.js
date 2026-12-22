@@ -3,12 +3,31 @@ let spaces = [];
 function closeMenu() {
   $("rail").classList.remove("open");
   $("shade").hidden = true;
+  $("menu").setAttribute("aria-expanded", "false");
 }
 $("menu").onclick = () => {
   $("rail").classList.add("open");
   $("shade").hidden = false;
+  $("menu").setAttribute("aria-expanded", "true");
 };
 $("shade").onclick = closeMenu;
+const narrowRail = matchMedia("(max-width: 850px)");
+function updateRailToggle() {
+  const collapsed = $("studio").classList.contains("rail-collapsed");
+  const text = narrowRail.matches ? "Close navigation" : collapsed ? "Expand sidebar" : "Collapse sidebar";
+  $("rail-toggle").title = text;
+  $("rail-toggle").setAttribute("aria-label", text);
+  $("rail-toggle").setAttribute("aria-expanded", String(narrowRail.matches || !collapsed));
+}
+try { $("studio").classList.toggle("rail-collapsed", localStorage.getItem("cruxhub-rail") === "collapsed"); } catch {}
+updateRailToggle();
+narrowRail.addEventListener("change",()=>{closeMenu();updateRailToggle();});
+$("rail-toggle").onclick = () => {
+  if (narrowRail.matches) { closeMenu(); $("menu").focus(); return; }
+  const collapsed = $("studio").classList.toggle("rail-collapsed");
+  try { localStorage.setItem("cruxhub-rail", collapsed ? "collapsed" : "expanded"); } catch {}
+  updateRailToggle();
+};
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeMenu();
 });

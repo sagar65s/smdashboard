@@ -1,5 +1,8 @@
 """AI route access and quota transactions against the disposable Firestore emulator."""
 import os
+import io
+import json
+from PIL import Image
 import secrets
 import tempfile
 import time
@@ -64,6 +67,26 @@ class AgentRoutes(unittest.TestCase):
             start.assert_not_awaited()
             self.assertEqual(c.post("/ai/generate",json=request).status_code,200)
             start.assert_awaited_once()
+
+    def test_multipart_attachment_ownership_and_invalid_files(self):
+        owner,other=self.login(),self.login()
+        opts={"prompt":"Write a caption","kind":"auto","ratio":"1:1","tone":"Professional","duration":4,"audio":False,"nonce":"a"*32,"confirmed":True}
+        image=io.BytesIO()
+        Image.new("RGB",(50,50),"red").save(image,format="PNG")
+        data={"options":json.dumps(opts)}
+        with patch.object(a,"reserve") as reserve,patch.object(a,"execute",new=AsyncMock()):
+            invalid=owner.post("/ai/generate",data=data,files={"attachment":("fake.jpg",b"broken","image/jpeg")})
+            self.assertEqual(invalid.status_code,400)
+            reserve.assert_not_called()
+            response=owner.post("/ai/generate",data=data,files={"attachment":("photo.png",image.getvalue(),"image/png")})
+            self.assertEqual(response.status_code,200,response.text)
+            job=response.json()
+            self.assertEqual(job["attachment_kind"],"image")
+            self.assertEqual(owner.get("/ai/attachment/"+job["id"]).status_code,200)
+            self.assertEqual(other.get("/ai/attachment/"+job["id"]).status_code,404)
+            self.assertEqual(client().get("/ai/attachment/"+job["id"]).status_code,401)
+            self.assertEqual(reserve.call_count,1)
+            a.jobs[job["id"]]["dir"].cleanup()
 
     def test_quota_persists(self):
         owner=secrets.randbelow(10**9)+10000000

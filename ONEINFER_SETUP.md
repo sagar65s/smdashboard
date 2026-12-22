@@ -48,9 +48,17 @@ Use your configured public HTTPS origin to open the dashboard. Localhost is only
 ## 3. Chat and publish
 - Sign in to a workspace and open **AI Agent**. Type a message, then press Enter or Send. Shift+Enter adds a line break.
 - Confirm OneInfer credit usage once per workspace session; subsequent messages are sent directly. Every message may consume credits. The agent interprets the prompt, answers questions, or creates a text post, image or video. Specify tone, aspect ratio, duration or language in the message itself. Video is subject to the configured model settings and daily video limit.
-- Follow up in the conversation (for example, "Make the caption shorter" or "Regenerate the image in landscape"). The model sees up to five previous completed turns from the current workspace. Media revisions regenerate from the description, not the previous image pixels.
+- Follow up in the conversation (for example, "Make the caption shorter" or "Regenerate the image in landscape"). The model sees up to five previous completed turns from the selected chat within the current workspace. Media revisions regenerate from the description, not the previous image pixels.
 - Each creative appears in its own conversation turn. Use **Review & publish** to edit the content, select accounts, set YouTube options if needed, and confirm publishing. Choose **Schedule / advanced edits** to transfer it to Compose.
+- Use **New chat** to start an independent thread, select a recent chat in the sidebar to reopen it, or use the search icon to search prompts and replies in the current workspace. Collapse the desktop sidebar to icons with its toggle; on mobile it opens as a drawer.
 - Nothing is automatically published. Conversation results are temporary: the process retains them for about an hour after completion. Download media or save a post if you want to keep it. YouTube supports video uploads; Instagram requires media. Existing platform approval and publishing limits still apply.
+
+### Attach a photo or video
+- Click **+** beside the prompt (or drag one supported file onto the prompt). Preview and remove it before sending. Accepts JPG/JPEG, PNG, WEBP up to 20 MB, or MP4 up to 50 MB. Empty, unsupported or corrupted files are rejected server-side before generation quota is used.
+- Ask the agent to describe the uploaded media, write a caption or create a new creative inspired by it. Sending a file without text requests a caption. The attachment is displayed in the chat. For a post using the upload, choose Review & publish or Review uploaded media.
+- Photos are normalized to JPEG. Video reference analysis sends up to four frames sampled at 0, 3, 6 and 9 seconds, when present; the MP4 itself is retained for publishing. Audio and the rest of the timeline are not analyzed. Uploaded files are temporary and workspace-private.
+- The multimodal chat request uses OpenAI-style image_url data-URI parts. OneInfer's model catalog lists image input support, but the public chat request schema does not demonstrate this particular wire format. Live support depends on the deployed provider/model/key; no live vision requests were made during testing. If OneInfer rejects it, the app keeps the validated upload available for manual captioning and publishing. Never silently fall back to pretending the AI viewed the attachment.
+- Media regeneration uses a description inferred from the visual reference; it is not exact image-to-image, video-to-video editing or audio transcription. Subsequent text-only messages use conversation text context, not the previously uploaded pixels. Reattach the media to analyze it again.
 
 ## 4. Errors and limits
 - Unconfigured key: generation is disabled, existing social functions continue.

@@ -1,6 +1,8 @@
 """OneInfer adapter tests. All paid inference and media calls are mocked."""
 import asyncio
 import json
+import io
+import subprocess
 import os
 import tempfile
 import time
@@ -26,6 +28,13 @@ class Validation(unittest.TestCase):
         for diff in ({"confirmed":False},{"duration":"5"},{"kind":"audio"},{"prompt":"x"*1801},{"audio":1},{"ratio":"bad"}):
             with self.subTest(diff=diff),self.assertRaises(a.AgentError):
                 a.validate_options(OPTS|diff)
+
+    def test_conversation_id_validation(self):
+        self.assertEqual(a.validate_options(OPTS)["conversation_id"],a.LEGACY_CHAT)
+        self.assertEqual(a.validate_options(OPTS|{"conversation_id":"f"*32})["conversation_id"],"f"*32)
+        for invalid in ("../chat",None,"a"*33,123):
+            with self.assertRaises(a.AgentError):
+                a.validate_options(OPTS|{"conversation_id":invalid})
 
     def test_language_is_inferred_from_brief(self):
         options=a.validate_options(OPTS|{"prompt":"தமிழில் ஒரு விளம்பரம் எழுதுங்கள்"})
@@ -99,6 +108,31 @@ class Validation(unittest.TestCase):
             self.assertEqual(p["provider"],"openai")
             self.assertEqual(p["model"],"dall-e-3")
 
+    def test_uploaded_photo_real_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=io.BytesIO()
+            Image.new("RGB",(900,600),"blue").save(source,format="PNG")
+            final,kind,frames=a.prepare_attachment(source.getvalue(),"photo.png",tmp)
+            self.assertEqual(kind,"image")
+            self.assertEqual(final.suffix,".jpg")
+            self.assertEqual(len(frames),1)
+            self.assertTrue(a.attachment_content("describe",{"reference_frames":frames})[1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+            with self.assertRaises(a.AgentError):a.prepare_attachment(b"not a photo","fake.jpg",tmp)
+            with self.assertRaises(a.AgentError):a.prepare_attachment(b"x","file.exe",tmp)
+            with patch.object(a,"MAX_UPLOAD_IMAGE",1):
+                with self.assertRaises(a.AgentError):a.prepare_attachment(b"aa","large.jpg",tmp)
+
+    def test_video_attachment_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src=Path(tmp)/"input.mp4"
+            subprocess.run([a.imageio_ffmpeg.get_ffmpeg_exe(),"-hide_banner","-loglevel","error","-f","lavfi","-i","color=red:s=320x240:d=1","-c:v","libx264","-pix_fmt","yuv420p","-y",str(src)],check=True,timeout=30)
+            final,kind,frames=a.prepare_attachment(src.read_bytes(),"video.mp4",tmp)
+            self.assertEqual(kind,"video")
+            self.assertEqual(final.read_bytes(),src.read_bytes())
+            self.assertGreaterEqual(len(frames),1)
+            self.assertLessEqual(len(frames),4)
+            with self.assertRaises(a.AgentError):a.prepare_attachment(mp4(),"corrupt.mp4",tmp)
+
     def test_media_format(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"in.download"
@@ -166,6 +200,35 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         with patch.object(a.httpx,"AsyncClient",side_effect=lambda **kw:factory(transport=httpx.MockTransport(self.response),**kw)),patch.object(a,"download",side_effect=self.download):
             await a.generate(self.job,OPTS|{"kind":kind}|({"duration":8,"ratio":"9:16"} if kind=="video" else {}))
 
+    async def test_caption_reuses_uploaded_photo(self):
+        image=io.BytesIO()
+        Image.new("RGB",(50,50),"blue").save(image,format="PNG")
+        final,kind,frames=a.prepare_attachment(image.getvalue(),"photo.png",self.tmp.name)
+        self.job.update(attachment=final,attachment_kind=kind,reference_frames=frames)
+        reply=json.dumps(json.loads(COPY)|{"kind":"attachment","reply":"Caption for your uploaded photo"})
+        async def req(client,path,phase,**kw):
+            if path=="oauth-authentication":return {"access_token":"token"}
+            self.assertEqual(path,"chat/completions")
+            content=kw["json"]["messages"][1]["content"]
+            self.assertEqual(content[1]["type"],"image_url")
+            self.assertIn("data:image/jpeg;base64,",content[1]["image_url"]["url"])
+            return {"data":{"text":reply}}
+        with patch.object(a,"request",side_effect=req) as request:
+            await a.generate(self.job,OPTS|{"kind":"auto"})
+        self.assertEqual(self.job["media"],final)
+        self.assertTrue(self.job["reused_attachment"])
+        self.assertEqual(request.call_count,2)
+
+    async def test_provider_failure_keeps_original(self):
+        image=io.BytesIO()
+        Image.new("RGB",(50,50),"blue").save(image,format="PNG")
+        final,kind,frames=a.prepare_attachment(image.getvalue(),"photo.png",self.tmp.name)
+        self.job.update(attachment=final,attachment_kind=kind,reference_frames=frames)
+        with patch.object(a,"generate",side_effect=a.AgentError("provider rejected media")):
+            await a.execute(self.job,OPTS|{"kind":"auto"})
+        self.assertEqual(self.job["status"],"failed")
+        self.assertTrue(final.is_file())
+
     async def test_auto_chat_no_media(self):
         reply=json.dumps({"kind":"chat","reply":"What would you like to create?"})
         async def req(client,path,phase,**kw):
@@ -207,6 +270,30 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([j["prompt"] for j in context],["First message"])
         for job in a.jobs.values():job["dir"].cleanup()
         a.jobs.clear()
+
+    async def test_conversation_context_and_nonce_isolation(self):
+        a.jobs.clear()
+        async def fake(job,opts):
+            job["reply"]="Hello";job["kind"]="chat"
+        async def send(chat, prompt, nonce):
+            result=await a.start(111,222,OPTS|{"kind":"auto","prompt":prompt,"nonce":nonce,"conversation_id":chat})
+            await asyncio.gather(*list(a.tasks))
+            return result
+        try:
+            with patch.object(a,"reserve"),patch.object(a,"generate",side_effect=fake) as generate:
+                first=await send("d"*32,"First chat","a"*32)
+                second=await send("e"*32,"Separate chat","a"*32)
+                self.assertNotEqual(first["id"],second["id"])
+                self.assertEqual(generate.call_args.args[1]["context"],[])
+                third=await send("d"*32,"Follow up","b"*32)
+                self.assertEqual([j["prompt"] for j in generate.call_args.args[1]["context"]],["First chat"])
+                self.assertEqual(a.snapshot(third)["conversation_id"],"d"*32)
+                self.assertEqual(len(a.owned_jobs(111,222)),3)
+                self.assertEqual(a.owned_jobs(222,222),[])
+        finally:
+            for job in a.jobs.values():
+                if job.get("dir"):job["dir"].cleanup()
+            a.jobs.clear()
 
     async def test_text_only(self):
         await self.run_generation("text")

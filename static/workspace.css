@@ -214,3 +214,32 @@ background:var(--surface);box-shadow:var(--shadow);border-radius:0 28px 28px 0;m
 #botForm input {width:100%;min-width:0}
 #botError,#caption-count.over-limit {color:#ce4357;font-weight:700}
 #botDialog .row {justify-content:flex-end;padding-bottom:0}
+
+/* Compact navigation; the mobile layout continues to use a full drawer. */
+#rail {gap:14px;padding:20px 14px;}
+#rail .rail-top{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0;}
+#rail .rail-brand{display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:15px;}
+#rail .rail-brand b{font-size:21px;}
+#rail .rail-tools{display:flex;gap:2px;align-items:center;}
+#rail .rail-tools button{width:32px;height:34px;padding:6px;justify-content:center;}
+#rail button{display:flex;align-items:center;gap:10px;padding:9px 10px;min-height:36px;}
+#rail .rail-icon,#menu .rail-icon{flex:none;display:block;}
+#rail nav{gap:3px;}
+#rail #rail-chats{border-top:1px solid #ffffff25;padding-top:8px;min-height:0;}
+#rail .rail-chat-heading{font-size:11px;color:#c0c7e4;padding:10px 10px 5px;}
+#rail .rail-chat-list{max-height:clamp(80px,24vh,260px);overflow:auto;}
+#rail .rail-chat-list button{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;min-height:30px;padding:7px 10px;}
+#rail .rail-chat-list button[aria-current="true"]{background:#383568;color:white;}
+#rail .rail-chat-list p{font-size:12px;color:#bfc6df;padding:0 10px;margin:5px 0;}
+#rail #email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#rail #logout{margin-bottom:5px;}
+@media(min-width:851px){
+  #studio.rail-collapsed{margin-left:76px;}
+  #studio.rail-collapsed #rail{width:76px;padding:18px 12px;gap:12px;}
+  #studio.rail-collapsed #rail .rail-label,#studio.rail-collapsed #rail .rail-workspace,
+  #studio.rail-collapsed #rail #mode,#studio.rail-collapsed #rail #email,
+  #studio.rail-collapsed #rail .rail-chat-list{display:none;}
+  #studio.rail-collapsed #rail .rail-top,#studio.rail-collapsed #rail .rail-tools{flex-direction:column;gap:6px;}
+  #studio.rail-collapsed #rail button{justify-content:center;padding:10px;}
+  #studio.rail-collapsed #rail .rail-tools button{width:44px;height:40px;}
+}

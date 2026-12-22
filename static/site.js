@@ -74,7 +74,9 @@ function setTheme(theme) {
   const dark = theme === "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   themeButton.setAttribute("aria-pressed", String(dark));
-  themeButton.textContent = dark ? "Light mode" : "Dark mode";
+  $("theme-label").textContent = dark ? "Light mode" : "Dark mode";
+  themeButton.title = $("theme-label").textContent;
+  themeButton.setAttribute("aria-label", themeButton.title);
 }
 let savedTheme;
 try {
@@ -219,6 +221,8 @@ function tab(next) {
     b.classList.toggle("active", b.dataset.tab === page);
   }
   scrollTo(0, 0);
+  $("rail-chats").hidden = page !== "agent";
+  if(page !== "agent") $("rail-search").disabled = !workspaceId;
   if (page === "agent") window.aiOpen?.();
 }
 function media(p, url) {
