@@ -109,7 +109,6 @@
         <div class="rail-top">
           <strong class="rail-brand"><b>✳</b><span class="rail-label">Cruxhub</span></strong>
           <div class="rail-tools">
-            <button type="button" id="rail-search" aria-label="Search AI chats" title="Search AI chats"><svg class="rail-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></button>
             <button type="button" id="rail-toggle" aria-label="Collapse sidebar" title="Collapse sidebar" aria-controls="rail" aria-expanded="true"><svg class="rail-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
           </div>
         </div>
@@ -123,11 +122,6 @@
           <button data-tab="history" type="button" aria-label="Activity" title="Activity"><svg class="rail-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg><span class="rail-label">Activity</span></button>
           <button data-tab="admin" id="team" hidden type="button" aria-label="Users" title="Users"><svg class="rail-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5"/></svg><span class="rail-label">Users</span></button>
         </nav>
-        <div id="rail-chats" hidden>
-          <button id="ai-new-chat" type="button" aria-label="New chat" title="New chat"><svg class="rail-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8m-4-4h8"/></svg><span class="rail-label">New chat</span></button>
-          <div class="rail-chat-heading rail-label">Recent chats</div>
-          <div id="ai-history-list" class="rail-chat-list" aria-label="Recent AI conversations"></div>
-        </div>
         <div class="railBottom">
           <small id="mode"></small><span id="email"></span>
           <button type="button" id="theme" aria-pressed="false" aria-label="Dark mode" title="Dark mode"><svg class="rail-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><span class="rail-label" id="theme-label">Dark mode</span></button>
@@ -136,12 +130,6 @@
           <a href="/privacy" target="_blank" rel="noopener">Privacy</a></span>
         </div>
       </div>
-      <dialog id="ai-search-dialog" aria-labelledby="ai-search-title">
-        <div class="ai-search-head"><h2 id="ai-search-title">Search conversations</h2><button type="button" id="ai-search-close" aria-label="Close search">×</button></div>
-        <input id="ai-search-input" type="search" placeholder="Search chats…" aria-label="Search conversations" autocomplete="off">
-        <div id="ai-search-results" aria-live="polite"></div>
-        <p class="ai-search-note">Temporary history · expires one hour after each response.</p>
-      </dialog>
       <div id="switchStatus" role="status" hidden></div><div id="connection" role="status" hidden></div>
       <section id="spaces" hidden>
         <h1>Workspaces</h1>
@@ -202,8 +190,19 @@
       <section id="agent" hidden>
         <div class="ai-head">
           <h1>AI Agent</h1>
-          <span class="ai-provider" id="ai-provider" data-ready="false"><span></span> OneInfer</span>
+          <div class="ai-head-tools">
+            <button id="ai-new-chat" type="button" title="Start a new conversation"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+            <button id="ai-history-toggle" type="button" aria-controls="ai-history-panel" aria-expanded="false" title="Browse or search chats"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>Chat history</button>
+            <span class="ai-provider" id="ai-provider" data-ready="false"><span></span> OneInfer</span>
+          </div>
         </div>
+        <div class="ai-workspace">
+          <aside id="ai-history-panel" aria-labelledby="ai-history-title" hidden>
+            <div class="ai-history-head"><h2 id="ai-history-title">Recent chats</h2><button type="button" id="ai-search-close" aria-label="Close chat history" title="Close chat history">×</button></div>
+            <input id="ai-search-input" type="search" placeholder="Search chats…" aria-label="Search conversations" autocomplete="off">
+            <div id="ai-history-list" aria-live="polite" aria-label="Chat history"></div>
+            <p class="ai-search-note">Temporary history · expires one hour after each response.</p>
+          </aside>
         <div class="ai-chat">
           <div id="ai-thread" class="ai-thread" aria-label="Conversation" role="log" aria-live="polite" aria-relevant="additions text">
             <div id="ai-empty" class="ai-empty">
@@ -234,6 +233,7 @@
             </form>
             <p class="ai-footnote">Each message may use OneInfer credits; photos or sampled video frames are sent for analysis. No automatic publishing.</p>
           </div>
+        </div>
         </div>
         <dialog id="ai-review" aria-labelledby="ai-review-title">
           <div class="ai-review-head"><h2 id="ai-review-title">Review &amp; publish</h2><button type="button" id="ai-close-review" aria-label="Close review">×</button></div>

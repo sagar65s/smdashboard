@@ -22,32 +22,31 @@
   }
   function selectChat(id) {
     if(!active()||historyLocked())return;
-    if(id===chatId){if(el("search-dialog").open)el("search-dialog").close();closeMenu();return;}
+    if(id===chatId){setHistoryOpen(false);el("prompt").focus();return;}
     if((el("prompt").value.trim()||attachment)&&!window.confirm("Discard the unsent message and switch chats?"))return;
     chatId=id;pendingNonce=pendingFingerprint=undefined;
-    clearAttachment();el("prompt").value="";clearView();message("");
-    if(el("search-dialog").open)el("search-dialog").close();
-    closeMenu();renderTurns();renderHistory();requestAnimationFrame(scrollThread);el("prompt").focus();
+    clearAttachment();el("prompt").value="";clearView();message(enabled?"":"AI Agent is not enabled for your account. Ask your administrator to configure OneInfer.");
+    setHistoryOpen(false);
+    renderTurns();renderHistory();requestAnimationFrame(scrollThread);el("prompt").focus();
+  }
+  function setHistoryOpen(open,focus=false){
+    el("history-panel").hidden=!open;
+    el("history-toggle").setAttribute("aria-expanded",String(open));
+    if(open){renderHistory();if(focus)el("search-input").focus();}
+    else if(focus)el("history-toggle").focus();
   }
   function renderHistory(){
-    const list=el("history-list"), chats=groups();
-    list.replaceChildren();
-    for(const c of chats){
-      const b=node("button","",c.title);b.type="button";b.title=c.title;
-      b.setAttribute("aria-current",String(c.id===chatId));b.disabled=historyLocked();
-      b.onclick=()=>selectChat(c.id);list.append(b);
-    }
-    if(!chats.length)list.append(node("p","","No recent chats"));
-    if(el("search-dialog").open)renderSearch();
-  }
-  function renderSearch(){
     const q=el("search-input").value.trim().toLowerCase();
-    const list=el("search-results");list.replaceChildren();
-    const chats=groups().filter(c=>!q||c.jobs.some(j=>[j.prompt,j.reply,j.attachment_name,j.copy?.title,j.copy?.caption,j.copy?.hashtags,j.copy?.cta].some(v=>String(v||"").toLowerCase().includes(q))));
+    const list=el("history-list");list.replaceChildren();
+    const fields=j=>[j.prompt,j.reply,j.attachment_name,j.copy?.title,j.copy?.caption,j.copy?.hashtags,j.copy?.cta];
+    const matches=j=>fields(j).some(v=>String(v||"").toLowerCase().includes(q));
+    const chats=groups().filter(c=>!q||c.jobs.some(matches));
     for(const c of chats){
       const b=node("button","");b.type="button";b.disabled=historyLocked();
-      const match=q?c.jobs.find(j=>[j.prompt,j.reply,j.attachment_name,j.copy?.title,j.copy?.caption,j.copy?.hashtags,j.copy?.cta].some(v=>String(v||"").toLowerCase().includes(q))):c.jobs.at(-1);
-      b.append(node("strong","",c.title),node("small","",(match?.prompt||match?.reply||"Conversation").slice(0,110)));
+      b.setAttribute("aria-current",String(c.id===chatId));b.title=c.title;
+      const match=q?c.jobs.find(matches):c.jobs.at(-1);
+      const snippet=q?fields(match||{}).find(v=>String(v||"").toLowerCase().includes(q)):match?.reply||match?.prompt;
+      b.append(node("strong","",c.title),node("small","",(snippet||"Conversation").slice(0,110)));
       b.onclick=()=>selectChat(c.id);list.append(b);
     }
     if(!chats.length)list.append(node("p","",q?"No matching conversations.":"No recent conversations."));
@@ -61,9 +60,8 @@
   function controls() {
     const busy = loading || records.some(j=>j.status==="running");
     el("new-chat").disabled = !active() || historyLocked();
-    $("rail-search").disabled = !workspaceId || historyLocked();
+    el("history-toggle").disabled = !active() || historyLocked();
     for(const b of el("history-list").querySelectorAll("button")) b.disabled=historyLocked();
-    for(const b of el("search-results").querySelectorAll("button")) b.disabled=historyLocked();
     el("provider").dataset.ready = String(enabled);
     el("provider").title = enabled ? "OneInfer configured" : "OneInfer is not enabled";
     el("generate").disabled = !enabled || busy || publishing;
@@ -114,7 +112,7 @@
   }
   window.aiReset=()=>{
     clearTimeout(timer);epoch++;scope=undefined;records=[];chatId=null;
-    if(el("search-dialog").open)el("search-dialog").close();
+    setHistoryOpen(false);el("search-input").value="";
     enabled=videoEnabled=loading=transfer=publishing=mediaReady=consentGranted=false;
     receipts.clear();turnNodes.clear();pendingNonce=pendingFingerprint=undefined;
     clearAttachment();el("form").reset();el("turns").replaceChildren();el("empty").hidden=false;
@@ -308,15 +306,15 @@
   }
   window.aiOpen=()=>{if(scope!==workspaceId){window.aiReset();scope=workspaceId;}update().catch(err=>{if(active())message(err.message,"error");});};
   el("new-chat").onclick=()=>selectChat(newId());
-  $("rail-search").onclick=()=>{
-    if(!workspaceId||historyLocked())return;
-    if(page!=="agent")tab("agent");else closeMenu();
-    el("search-input").value="";
-    if(!el("search-dialog").open)el("search-dialog").showModal();
-    renderSearch();el("search-input").focus();
+  el("history-toggle").onclick=()=>{
+    if(!active()||historyLocked())return;
+    const opening=el("history-panel").hidden;
+    if(opening)el("search-input").value="";
+    setHistoryOpen(opening,true);
   };
-  el("search-close").onclick=()=>el("search-dialog").close();
-  el("search-input").oninput=renderSearch;
+  el("search-close").onclick=()=>setHistoryOpen(false,true);
+  el("search-input").oninput=renderHistory;
+  el("history-panel").addEventListener("keydown",e=>{if(e.key==="Escape"){e.preventDefault();setHistoryOpen(false,true);}});
   el("form").onsubmit=async e=>{
     e.preventDefault();
     if(!active()||loading||!enabled||el("generate").disabled)return;

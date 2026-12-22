@@ -221,8 +221,6 @@ function tab(next) {
     b.classList.toggle("active", b.dataset.tab === page);
   }
   scrollTo(0, 0);
-  $("rail-chats").hidden = page !== "agent";
-  if(page !== "agent") $("rail-search").disabled = !workspaceId;
   if (page === "agent") window.aiOpen?.();
 }
 function media(p, url) {
