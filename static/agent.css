@@ -2,8 +2,8 @@
 .ai-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}
 .ai-head h1{font-size:24px;letter-spacing:-.04em;margin:0}
 .ai-provider{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;white-space:nowrap}
-.ai-provider span{width:7px;height:7px;border-radius:50%;background:var(--muted)}
-.ai-provider[data-ready="true"] span{background:#28a580}
+.ai-provider > span:first-child{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.ai-provider[data-ready="true"] > span:first-child{background:#28a580}
 .ai-chat{height:calc(100dvh - 128px);min-height:360px;display:flex;flex-direction:column;border:1px solid var(--border);border-radius:20px;background:var(--surface);overflow:hidden;box-shadow:var(--shadow)}
 .ai-thread{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:26px clamp(14px,4vw,52px);scrollbar-width:thin}
 #ai-turns{max-width:800px;margin:auto;display:grid;gap:28px}
@@ -131,3 +131,5 @@
 .ai-head-tools button:hover{background:var(--soft)}
 #ai-history-list button strong{font-size:13px;font-weight:650;letter-spacing:normal;line-height:1.5}
 #ai-history-list button small{letter-spacing:normal;line-height:1.5}
+
+.ai-variant-label{font-size:12px;font-weight:650;color:var(--accent-text);margin-bottom:8px}

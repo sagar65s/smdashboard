@@ -17,6 +17,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 import imageio_ffmpeg
+import workflow_agent
 from PIL import Image, ImageOps
 
 API = "https://api.oneinfer.ai/v1/ula/"
@@ -53,6 +54,8 @@ def model_id(kind):
 
 
 def model_labels():
+    if workflow_agent.configured():
+        return {"text":"AgentWorks (Qwen3.8-Flash)","image":"Not enabled","video":"Not enabled"}
     return {kind: MODEL_NAMES.get(model_id(kind), model_id(kind)) for kind in DEFAULT_MODELS}
 
 
@@ -117,7 +120,8 @@ def cap(name, default, ceiling):
 def available(email):
     key = os.getenv("ONEINFER_API_KEY", "").strip()
     allowed = {x.strip().casefold() for x in os.getenv("ONEINFER_ALLOWED_EMAILS", "").split(",") if x.strip()}
-    return bool(key and not key.startswith(("your_", "<")) and (not allowed or email.casefold() in allowed)
+    configured = workflow_agent.usable() if workflow_agent.configured() else bool(key and not key.startswith(("your_", "<")))
+    return bool(configured and (not allowed or email.casefold() in allowed)
                 and cap("ONEINFER_DAILY_LIMIT", 20, 1000) and cap("ONEINFER_USER_DAILY_LIMIT", 3, 100))
 
 
@@ -425,6 +429,20 @@ def attachment_content(prompt, job):
 
 
 async def generate(job, options):
+    if workflow_agent.configured():
+        job["stage"] = "Running OneInfer workflow"
+        try:
+            variants, reply = await workflow_agent.invoke(options, bool(job.get("attachment")))
+        except workflow_agent.WorkflowError as exc:
+            raise AgentError(str(exc)) from None
+        job.update(kind="text" if variants else "chat", reply=reply, variants=variants)
+        if variants:
+            # Keep the legacy copy shape for existing review/history code.
+            job["copy"] = variants.get("facebook") or next(iter(variants.values()))
+            if job.get("attachment"):
+                job.update(kind=job["attachment_kind"],media=job["attachment"],reused_attachment=True)
+                job["reply"] += " Your own attachment was not sent to the workflow; it is available for publishing."
+        return
     if options["kind"] == "video":
         validate_video(options["ratio"],options["duration"])
     async with httpx.AsyncClient(timeout=httpx.Timeout(700, connect=15),trust_env=False,follow_redirects=False) as client:
@@ -536,6 +554,8 @@ async def execute(job, options):
 
 async def start(owner, space, options, attachment=None):
     prune()
+    if workflow_agent.configured() and options["kind"] in ("image","video"):
+        raise AgentError("This AgentWorks integration currently supports content generation only.")
     conversation_id = options.get("conversation_id", LEGACY_CHAT)
     previous = next((j for j in jobs.values() if j["owner"]==owner and j["space"]==space and j["nonce"]==options["nonce"] and j.get("conversation_id", LEGACY_CHAT)==conversation_id),None)
     if previous:
@@ -578,7 +598,7 @@ async def start(owner, space, options, attachment=None):
 
 
 def snapshot(job):
-    return {k:job[k] for k in ("id","kind","status","stage","error","copy")} | {"conversation_id":job.get("conversation_id", LEGACY_CHAT),"has_media":bool(job.get("media")),"prompt":job.get("prompt",""),"reply":job.get("reply",""),"attachment_kind":job.get("attachment_kind"),"attachment_name":job.get("attachment_name"),"reused_attachment":bool(job.get("reused_attachment"))}
+    return {k:job[k] for k in ("id","kind","status","stage","error","copy")} | {"conversation_id":job.get("conversation_id", LEGACY_CHAT),"variants":job.get("variants",{}),"has_media":bool(job.get("media")),"prompt":job.get("prompt",""),"reply":job.get("reply",""),"attachment_kind":job.get("attachment_kind"),"attachment_name":job.get("attachment_name"),"reused_attachment":bool(job.get("reused_attachment"))}
 
 
 def owned_jobs(owner, space):

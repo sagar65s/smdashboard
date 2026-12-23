@@ -1,3 +1,7 @@
+# Direct model mode (legacy)
+
+For the CruxHub AgentWorks workflow integration, see AGENTWORKS_SETUP.md. When ONEINFER_WORKFLOW_URL is set, no direct model calls are made.
+
 # AI Studio · OneInfer setup
 
 This update extends Cruxhub Studio; original six-platform OAuth callbacks and Firebase data format are unchanged. AI Studio uses OneInfer for writing, image generation and video generation. It never publishes by itself.

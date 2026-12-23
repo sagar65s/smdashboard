@@ -1,0 +1,110 @@
+import json
+import os
+import unittest
+from unittest.mock import patch, AsyncMock
+import httpx
+import workflow_agent as w
+import ai_agent as a
+
+URL = "https://api.oneinfer.ai/v1/workflows/webhook/test-private-value"
+RESPONSE = {
+    "status":"success","generation_type":"content","topic":"CruxHub solutions",
+    "platforms":["Instagram","Facebook","YouTube"],"published":False,
+    "content":{"instagram":{"caption":"Instagram caption","hashtags":["#CruxHub","Innovation"]},
+               "facebook":{"post_text":"Facebook post","hashtags":["CruxHub"]},
+               "youtube":{"title":"YouTube title","description":"YouTube description","tags":["social media","innovation"]}}
+}
+OPTIONS = {"prompt":"Create professional English social content for CruxHub"}
+
+class WorkflowTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ,{"ONEINFER_WORKFLOW_URL":URL,"ONEINFER_API_KEY":""},clear=True))
+
+    def test_key_not_required_and_invalid_url_no_fallback(self):
+        self.assertTrue(a.available("demo@example.com"))
+        self.assertTrue(w.usable())
+        self.assertIn("AgentWorks",a.model_labels()["text"])
+        for invalid in ("https://oneinfer.ai.bad.example/webhook","http://oneinfer.ai/hook",
+                        "https://oneinfer.ai@evil.example/hook","https://oneinfer.ai:123/hook",
+                        "https://oneinfer.ai/hook#secret","https://127.0.0.1/hook"):
+            with self.subTest(invalid=invalid),patch.dict(os.environ,{"ONEINFER_WORKFLOW_URL":invalid,"ONEINFER_API_KEY":"legacy"}):
+                self.assertFalse(a.available("demo@example.com"))
+
+    def test_parse_platforms(self):
+        for response in (RESPONSE,{"data":{"output":RESPONSE}},{"result":RESPONSE}):
+            copies,reply=w.parse_result(response)
+            self.assertEqual(list(copies),["instagram","facebook","youtube"])
+            self.assertEqual(copies["facebook"]["caption"],"Facebook post")
+            self.assertEqual(copies["instagram"]["hashtags"],"#CruxHub #Innovation")
+            self.assertEqual(copies["youtube"]["keywords"],"social media, innovation")
+            self.assertIn("Review",reply)
+
+    def test_media_and_invalid_output(self):
+        for kind in ("video","image","combined"):
+            variants,reply=w.parse_result({"status":"success","published":False,"generation_type":kind})
+            self.assertEqual(variants,{})
+            self.assertIn("enabled",reply)
+        for bad in ({"run_id":"x","status":"queued"},RESPONSE|{"published":True},
+                    RESPONSE|{"content":{"facebook":{"post_text":""}}},RESPONSE|{"status":"failure"},[]):
+            with self.subTest(bad=bad),self.assertRaises(w.WorkflowError):
+                w.parse_result(bad)
+
+    async def test_exact_request_without_api_key(self):
+        calls=[]
+        def handler(req):
+            calls.append(req)
+            self.assertEqual(req.method,"POST")
+            self.assertEqual(str(req.url),URL)
+            self.assertNotIn("authorization",req.headers)
+            self.assertEqual(json.loads(req.content),OPTIONS|{"platforms":list(w.PLATFORMS)})
+            return httpx.Response(200,json=RESPONSE)
+        variants,_=await w.invoke(OPTIONS,transport=httpx.MockTransport(handler))
+        self.assertEqual(len(calls),1)
+        self.assertEqual(len(variants),3)
+
+    async def test_auth_context_attachment_text_only(self):
+        def handler(req):
+            self.assertEqual(req.headers["authorization"],"Bearer secret-test")
+            body=json.loads(req.content)
+            self.assertEqual(set(body),{"prompt","platforms"})
+            self.assertIn("Previous chat context",body["prompt"])
+            self.assertIn("Latest request",body["prompt"])
+            self.assertIn("attached their own media locally",body["prompt"])
+            return httpx.Response(200,json=RESPONSE)
+        with patch.dict(os.environ,{"ONEINFER_WORKFLOW_TOKEN":"secret-test"}):
+            await w.invoke(OPTIONS|{"context":[{"prompt":"Old","reply":"Prior response"}]},True,httpx.MockTransport(handler))
+
+    async def test_http_errors_redact_secrets(self):
+        for code in (302,400,401,402,403,404,422,429,500):
+            with self.subTest(code=code),self.assertRaises(w.WorkflowError) as err:
+                await w.invoke(OPTIONS,transport=httpx.MockTransport(lambda req:httpx.Response(code,text=URL)))
+            self.assertNotIn(URL,str(err.exception))
+        with self.assertRaisesRegex(w.WorkflowError,"valid JSON"):
+            await w.invoke(OPTIONS,transport=httpx.MockTransport(lambda req:httpx.Response(200,text="oops")))
+        with self.assertRaisesRegex(w.WorkflowError,"response size"):
+            await w.invoke(OPTIONS,transport=httpx.MockTransport(lambda req:httpx.Response(200,content=b"x"*(w.MAX_RESPONSE+1))))
+        with self.assertRaisesRegex(w.WorkflowError,"did not return"):
+            await w.invoke(OPTIONS,transport=httpx.MockTransport(lambda req:httpx.Response(202,json={"run_id":"x","status":"queued"})))
+        with self.assertRaisesRegex(w.WorkflowError,"timed out") as err:
+            def fail(req):raise httpx.ReadTimeout(URL,request=req)
+            await w.invoke(OPTIONS,transport=httpx.MockTransport(fail))
+        self.assertNotIn(URL,str(err.exception))
+
+    async def test_generate_uses_only_workflow(self):
+        job={"kind":"auto","id":"test"}
+        with patch.object(w,"invoke",new=AsyncMock(return_value=w.parse_result(RESPONSE))) as invoke,patch.object(a,"request",new=AsyncMock()) as direct:
+            await a.generate(job,OPTIONS|{"kind":"auto"})
+            invoke.assert_awaited_once()
+            direct.assert_not_awaited()
+        self.assertEqual(job["kind"],"text")
+        self.assertEqual(job["copy"]["caption"],"Facebook post")
+        self.assertEqual(len(job["variants"]),3)
+        with patch.object(w,"invoke",new=AsyncMock(return_value=w.parse_result(RESPONSE))):
+            attached={"kind":"auto","attachment":"photo.jpg","attachment_kind":"image"}
+            await a.generate(attached,OPTIONS|{"kind":"auto"})
+            self.assertTrue(attached["reused_attachment"])
+            self.assertEqual(attached["media"],"photo.jpg")
+
+    async def test_explicit_media_request_blocked(self):
+        with self.assertRaisesRegex(a.AgentError,"content generation only"):
+            await a.start(1,2,{"kind":"image","nonce":"a"*32})

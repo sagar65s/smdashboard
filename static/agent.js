@@ -1,7 +1,7 @@
 /* OneInfer creator: results are private to the current workspace and provisional. */
 (() => {
   const el = id => document.getElementById("ai-" + id);
-  let scope, result, records = [], enabled = false, videoEnabled = false;
+  let scope, result, records = [], enabled = false, videoEnabled = false, workflowMode=false;
   let loading = false, transfer = false, publishing = false, mediaReady = false, consentGranted = false, timer, pendingNonce, pendingFingerprint;
   const receipts = new Map(), turnNodes = new Map();
   let attachment=null, attachmentURL;
@@ -38,7 +38,7 @@
   function renderHistory(){
     const q=el("search-input").value.trim().toLowerCase();
     const list=el("history-list");list.replaceChildren();
-    const fields=j=>[j.prompt,j.reply,j.attachment_name,j.copy?.title,j.copy?.caption,j.copy?.hashtags,j.copy?.cta];
+    const fields=j=>[j.prompt,j.reply,j.attachment_name,j.copy?.title,j.copy?.caption,j.copy?.hashtags,j.copy?.cta,...Object.values(j.variants||{}).flatMap(v=>[v.title,v.caption,v.hashtags,v.keywords])];
     const matches=j=>fields(j).some(v=>String(v||"").toLowerCase().includes(q));
     const chats=groups().filter(c=>!q||c.jobs.some(matches));
     for(const c of chats){
@@ -64,6 +64,10 @@
     for(const b of el("history-list").querySelectorAll("button")) b.disabled=historyLocked();
     el("provider").dataset.ready = String(enabled);
     el("provider").title = enabled ? "OneInfer configured" : "OneInfer is not enabled";
+    el("provider-label").textContent=workflowMode?"OneInfer · Workflow":"OneInfer";
+    for(const b of el("empty").querySelectorAll("[data-media-example]")) b.hidden=workflowMode;
+    el("footnote").textContent=workflowMode?"Content only · Your attachments stay in Studio. Each request may use OneInfer credits. Nothing publishes automatically.":"Each message may use OneInfer credits; photos or sampled video frames are sent for analysis. No automatic publishing.";
+    el("attach").title=workflowMode?"Attach your own media for publishing; describe it in your prompt":"Attach photo or video";
     el("generate").disabled = !enabled || busy || publishing;
     el("attach").disabled = busy || publishing || !enabled;
     el("file").disabled = el("attach").disabled;
@@ -113,7 +117,7 @@
   window.aiReset=()=>{
     clearTimeout(timer);epoch++;scope=undefined;records=[];chatId=null;
     setHistoryOpen(false);el("search-input").value="";
-    enabled=videoEnabled=loading=transfer=publishing=mediaReady=consentGranted=false;
+    enabled=videoEnabled=workflowMode=loading=transfer=publishing=mediaReady=consentGranted=false;
     receipts.clear();turnNodes.clear();pendingNonce=pendingFingerprint=undefined;
     clearAttachment();el("form").reset();el("turns").replaceChildren();el("empty").hidden=false;
     clearView();message("");renderHistory();controls();
@@ -163,7 +167,7 @@
     if (!result?.copy || !active()) return;
     const d = deliveryState(), busy = transfer || publishing;
     el("youtube-settings").hidden = !d.youtube;
-    el("compose").disabled = busy || Boolean(d.error);
+    el("compose").disabled = busy || (result.workflow_platform ? (!d.caption.trim() && !result.has_media) || (result.has_media && !mediaReady) : Boolean(d.error));
     el("close-review").disabled = busy;
     el("publish").disabled = busy || Boolean(d.error || d.settingsError) || receipts.has(d.fingerprint);
     el("publish").textContent = publishing ? "Submitting…" : receipts.has(d.fingerprint) ? "Already queued" :
@@ -171,6 +175,7 @@
     el("media-summary").textContent = result.has_media ? (result.kind==="video"?"Selected video":"Selected image")+" and edited caption will be posted." :
       result.kind==="text" ? "Selected text creative will be posted." : "Media generation failed. Only the text is available.";
     el("delivery-note").textContent = d.error || d.settingsError || d.charCount+" / "+d.limit+" characters for selected destinations.";
+    if(result.workflow_platform && !d.accounts.length)el("delivery-note").textContent += " Use Compose to add media or choose destinations later.";
   }
   function targets() {
     const checked = new Set(selected());
@@ -222,7 +227,7 @@
     const ids=new Set(visible.map(j=>j.id));
     for(const [id,entry] of turnNodes) if(!ids.has(id)){entry.node.remove();turnNodes.delete(id);changed=true;}
     for(const job of visible) {
-      const sig=JSON.stringify([job.status,job.stage,job.kind,job.reply,job.error,job.copy,job.has_media,job.attachment_kind,job.attachment_name,job.reused_attachment]);
+      const sig=JSON.stringify([job.status,job.stage,job.kind,job.reply,job.error,job.copy,job.variants,job.has_media,job.attachment_kind,job.attachment_name,job.reused_attachment]);
       const old=turnNodes.get(job.id);
       if(old?.sig===sig)continue;
       const turn=node("article","ai-turn");
@@ -250,16 +255,22 @@
         if(job.reply)body.append(node("p","ai-reply",job.reply));
         if(job.error)body.append(node("p","ai-error",job.error));
         if(job.copy){
-          const creative=node("div","ai-creative");
-          if(job.has_media){const box=node("div","ai-preview");box.append(makeMedia(job));creative.append(box);}
-          creative.append(node("h3","",job.copy.title),node("p","ai-caption",job.copy.caption));
-          if(job.copy.cta)creative.append(node("p","ai-caption",job.copy.cta));
-          if(job.copy.hashtags)creative.append(node("p","ai-tags",job.copy.hashtags));
-          const actions=node("div","ai-actions");
-          const publish=node("button","primary","Review & publish");publish.type="button";publish.onclick=()=>openReview(job.id);actions.append(publish);
-          const copy=node("button","","Copy");copy.type="button";copy.onclick=async()=>{try{await navigator.clipboard.writeText([job.copy.title,job.copy.caption,job.copy.cta,job.copy.hashtags].filter(Boolean).join("\n\n"));copy.textContent="Copied";}catch{message("Clipboard unavailable.","error");}};actions.append(copy);
-          if(job.has_media){const download=node("a","ai-download","Download");download.href=fileURL(job);download.download=job.kind==="video"?"cruxhub-creative.mp4":"cruxhub-creative.jpg";actions.append(download);}
-          creative.append(actions);body.append(creative);
+          const variants=Object.entries(job.variants||{});
+          for(const [platform, brief] of variants.length?variants:[[null,job.copy]]){
+            const creative=node("div","ai-creative");
+            if(platform)creative.append(node("div","ai-variant-label",networks[platform]||platform));
+            if(job.has_media){const box=node("div","ai-preview");box.append(makeMedia(job));creative.append(box);}
+            creative.append(node("h3","",brief.title),node("p","ai-caption",brief.caption));
+            if(brief.cta)creative.append(node("p","ai-caption",brief.cta));
+            if(brief.hashtags)creative.append(node("p","ai-tags",brief.hashtags));
+            if(brief.keywords)creative.append(node("p","ai-tags","Video keywords: "+brief.keywords));
+            const actions=node("div","ai-actions");
+            const publish=node("button","primary","Review & publish");publish.type="button";publish.onclick=()=>openReview(job.id,false,platform);actions.append(publish);
+            const copy=node("button","","Copy");copy.type="button";copy.onclick=async()=>{try{await navigator.clipboard.writeText([brief.title,brief.caption,brief.cta,brief.hashtags,brief.keywords?"Video keywords: "+brief.keywords:""].filter(Boolean).join("\n\n"));copy.textContent="Copied";}catch{message("Clipboard unavailable.","error");}};actions.append(copy);
+            if(job.has_media){const download=node("a","ai-download","Download");download.href=fileURL(job);download.download=job.kind==="video"?"cruxhub-creative.mp4":"cruxhub-creative.jpg";actions.append(download);}
+            if(platform && !job.has_media && ["youtube","instagram"].includes(platform))creative.append(node("p","ai-footnote",platform==="youtube"?"Add a video in Compose to publish on YouTube.":"Add media in Compose to publish on Instagram."));
+            creative.append(actions);body.append(creative);
+          }
         } else if(!job.reply&&!job.error) body.append(node("p","ai-reply",job.status==="failed"?"Generation failed. Try again.":"Response unavailable."));
       }
       row.append(body);turn.append(row);
@@ -269,7 +280,7 @@
     el("empty").hidden=Boolean(visible.length);
     if(changed&&(before<120||visible.length===1))requestAnimationFrame(scrollThread);
   }
-  function openReview(id, original=false) {
+  function openReview(id, original=false, platform=null) {
     if(publishing||transfer||!active())return;
     let job=records.find(j=>j.id===id);
     if(!job||job.status==="running")return;
@@ -277,6 +288,7 @@
       job={...job,original:true,kind:job.attachment_kind,has_media:true,
             copy:job.kind==="text"&&job.copy?job.copy:{title:"",caption:"",cta:"",hashtags:""}};
     }
+    if(platform && job.variants?.[platform])job={...job,copy:job.variants[platform],workflow_platform:platform};
     if(!job.copy)return;
     clearView();result=job;
     mediaReady=!job.has_media;
@@ -287,7 +299,9 @@
     el("results").hidden=el("delivery").hidden=false;
     el("preview").hidden=!job.has_media;
     if(job.has_media)el("preview").append(makeMedia(job,true));
-    targets();el("review").showModal();
+    targets();
+    if(platform){for(const input of el("targets").querySelectorAll("input:not(:disabled)")){if(data.accounts.some(a=>a.id===Number(input.value)&&a.platform===platform))input.checked=true;}deliveryNote();}
+    el("review").showModal();
   }
   el("close-review").onclick=()=>{if(!publishing&&!transfer)clearView();};
   el("review").addEventListener("cancel",e=>{e.preventDefault();if(!publishing&&!transfer)clearView();});
@@ -296,7 +310,7 @@
     const e=epoch,space=scope,sequence=++updateSequence;
     const state=await api("ai/jobs",undefined,space);
     if(e!==epoch||sequence!==updateSequence||!active()||!state)return;
-    enabled=state.enabled;videoEnabled=state.video_enabled;records=state.jobs;
+    enabled=state.enabled;videoEnabled=state.video_enabled;workflowMode=state.mode==="workflow";records=state.jobs;
     if(chatId===null)chatId=groups()[0]?.id||newId();
     renderTurns();renderHistory();
     if(result&&!records.some(j=>j.id===result.id)&&!publishing&&!transfer)clearView();
@@ -320,12 +334,13 @@
     if(!active()||loading||!enabled||el("generate").disabled)return;
     const typed=el("prompt").value.trim(), file=attachment;
     if(!typed&&!file)return;
+    if(workflowMode&&file&&!typed)return message("Describe your attachment in the prompt. This workflow does not analyze photos or video.","error");
     const prompt=typed||"Write a social media caption for this attachment.";
     const e0=epoch,space=scope;
     loading=true;clearTimeout(timer);++updateSequence;controls();
     try {
       if(!consentGranted){
-        if(!await askAction("Enable AI chat in this workspace for this session? Each message you send may use OneInfer text, image or video credits based on the request. Attached photos or sampled video frames will be shared with OneInfer for analysis. Do not share confidential information. Nothing is published automatically."))return;
+        if(!await askAction(workflowMode?"Enable OneInfer workflow for this session? Your prompts and recent text context will be sent to AgentWorks and may consume credits. Attached media stays in Studio. Do not share confidential information. Nothing is published automatically.":"Enable AI chat in this workspace for this session? Each message you send may use OneInfer text, image or video credits based on the request. Attached photos or sampled video frames will be shared with OneInfer for analysis. Do not share confidential information. Nothing is published automatically."))return;
         if(epoch!==e0||!active())return;
         consentGranted=true;
       }

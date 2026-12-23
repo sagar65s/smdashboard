@@ -34,7 +34,8 @@ def main():
         print(" ",cfg.callback(p))
         if problems:
             missing.append(p)
-    print("OneInfer AI Studio:", "API key configured (live access not checked)" if os.getenv("ONEINFER_API_KEY", "").strip() else "optional; disabled")
+    import workflow_agent
+    print("OneInfer AI Studio:", ("AgentWorks webhook configured (live access not checked)" if workflow_agent.usable() else "Invalid AgentWorks webhook configuration") if workflow_agent.configured() else ("Direct API key configured (live access not checked)" if os.getenv("ONEINFER_API_KEY", "").strip() else "optional; disabled"))
     print("This check cannot verify provider approval, consent, API quotas or email delivery.")
     if missing:
         print("Review:",", ".join(missing))

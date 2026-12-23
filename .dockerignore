@@ -21,3 +21,6 @@
 !policies/*.html
 
 !ai_agent.py
+
+!workflow_agent.py
+!check_workflow.py

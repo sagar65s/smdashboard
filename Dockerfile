@@ -4,7 +4,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir --timeout 180 --retries 10 -r requirements.txt && python -m pip check
 RUN groupadd --gid 10001 studio && useradd -m --uid 10001 --gid 10001 studio
-COPY main.py ai_agent.py settings.py storage.py identity.py single_server.py providers.py publish.py channels.py google_access.py media_prep.py check_setup.py start_studio.py ./
+COPY main.py ai_agent.py workflow_agent.py check_workflow.py settings.py storage.py identity.py single_server.py providers.py publish.py channels.py google_access.py media_prep.py check_setup.py start_studio.py ./
 COPY static/ ./static/
 COPY policies/ ./policies/
 USER 10001:10001

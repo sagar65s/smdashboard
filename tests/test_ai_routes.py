@@ -68,6 +68,30 @@ class AgentRoutes(unittest.TestCase):
             self.assertEqual(c.post("/ai/generate",json=request).status_code,200)
             start.assert_awaited_once()
 
+    def test_workflow_url_only_route_and_no_secret_exposure(self):
+        c=self.login()
+        url="https://api.oneinfer.ai/workflow/webhook/private-test-token"
+        with patch.dict(os.environ,{"ONEINFER_WORKFLOW_URL":url,"ONEINFER_API_KEY":""}):
+            response=c.get("/ai/jobs")
+            self.assertEqual(response.status_code,200)
+            self.assertTrue(response.json()["enabled"])
+            self.assertEqual(response.json()["mode"],"workflow")
+            self.assertFalse(response.json()["video_enabled"])
+            self.assertNotIn(url,response.text)
+            opts={"prompt":"Write a social post","kind":"auto","ratio":"1:1","tone":"Professional","duration":4,"audio":False,"nonce":"d"*32,"confirmed":True}
+            with patch.object(a,"reserve"),patch.object(a,"execute",new=AsyncMock()):
+                response=c.post("/ai/generate",json=opts)
+                self.assertEqual(response.status_code,200,response.text)
+                self.assertNotIn(url,response.text)
+                job=a.jobs[response.json()["id"]]
+                job["variants"]={"facebook":{"caption":"Test final draft"}}
+                job["status"]="ready"
+                job["expires"]=time.monotonic()+60
+                state=c.get("/ai/jobs").json()
+                self.assertEqual(state["jobs"][0]["variants"]["facebook"]["caption"],"Test final draft")
+                job["dir"].cleanup()
+            self.assertEqual(c.post("/ai/generate",json=opts|{"kind":"image","nonce":"e"*32}).status_code,400)
+
     def test_multipart_attachment_ownership_and_invalid_files(self):
         owner,other=self.login(),self.login()
         opts={"prompt":"Write a caption","kind":"auto","ratio":"1:1","tone":"Professional","duration":4,"audio":False,"nonce":"a"*32,"confirmed":True}

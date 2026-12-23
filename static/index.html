@@ -193,7 +193,7 @@
           <div class="ai-head-tools">
             <button id="ai-new-chat" type="button" title="Start a new conversation"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
             <button id="ai-history-toggle" type="button" aria-controls="ai-history-panel" aria-expanded="false" title="Browse or search chats"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>Chat history</button>
-            <span class="ai-provider" id="ai-provider" data-ready="false"><span></span> OneInfer</span>
+            <span class="ai-provider" id="ai-provider" data-ready="false"><span></span><span id="ai-provider-label">OneInfer</span></span>
           </div>
         </div>
         <div class="ai-workspace">
@@ -210,8 +210,8 @@
               <h2>What shall we create?</h2>
               <p>Ask anything, or describe the image, video or post you want.</p>
               <div class="ai-suggestions">
-                <button type="button" data-example="Create a minimal product launch image with a caption.">Create an image</button>
-                <button type="button" data-example="Create a short portrait video for a new product launch.">Create a video</button>
+                <button type="button" data-media-example data-example="Create a minimal product launch image with a caption.">Create an image</button>
+                <button type="button" data-media-example data-example="Create a short portrait video for a new product launch.">Create a video</button>
                 <button type="button" data-example="Write an engaging LinkedIn post announcing a new product.">Write a post</button>
               </div>
             </div>
@@ -231,7 +231,7 @@
                 <button class="primary ai-generate" id="ai-generate" type="submit" aria-label="Send message" title="Send message">↑</button>
               </div>
             </form>
-            <p class="ai-footnote">Each message may use OneInfer credits; photos or sampled video frames are sent for analysis. No automatic publishing.</p>
+            <p class="ai-footnote" id="ai-footnote">Each message may use OneInfer credits; photos or sampled video frames are sent for analysis. No automatic publishing.</p>
           </div>
         </div>
         </div>
