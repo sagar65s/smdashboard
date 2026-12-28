@@ -173,10 +173,13 @@ async def invoke(options, attachment=False, transport=None):
                         raise WorkflowError("Workflow output exceeds the supported response size.")
     except (httpx.HTTPError, TimeoutError):
         raise WorkflowError("Webhook connection interrupted or timed out. Check AgentWorks history before retrying; no automatic retry was made.") from None
-        try:
+    try:
         payload = json.loads(data)
     except (ValueError, UnicodeError):
-        raise WorkflowError("The webhook did not return valid JSON. Inspect the response in AgentWorks.") from None
+        raise WorkflowError(
+            "The webhook did not return valid JSON. "
+            "Inspect the response in AgentWorks."
+        ) from None
 
     # Temporary safe diagnostics for AgentWorks response
     diagnostic_obj = payload if isinstance(payload, dict) else {}
