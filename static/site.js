@@ -383,7 +383,7 @@ function preview() {
   if (!any) $("caption-count").textContent = "";
   else {
     const counts = textLimits(content).map(([name,max]) => `${[...caption].length} / ${max} for ${name}`);
-    $("caption-count").classList.toggle("over-limit", textLimits(content).some(([,limit])=>[...caption].length>limit));
+    $("caption-count").classList.toggle("over-limit", textLimits(content).some(([,limit])=>[...caption].length>limit) || (instagram && [...caption].length>2200));
     if (instagram)
       counts.push(`${[...caption].length} / 2,200 characters for Instagram`);
     if (youtube)

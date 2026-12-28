@@ -20,7 +20,7 @@ The user's manual workflow test used the POST body:
 ```json
 {"prompt":"Create professional English social media content for CruxHub Solutions","platforms":["instagram","facebook","youtube"]}
 ```
-The adapter expects the final structured JSON object, directly or nested inside a supported data/result/output/body object:
+The adapter expects the final structured JSON object, directly or nested inside a data/result/output/body/response/final_output/outputs/text field or a "Return Text" node entry, as an object or a JSON string. If a reply cannot be used, the server log lists its field names and types (no values):
 ```json
 {
   "status":"success",

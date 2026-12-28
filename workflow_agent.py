@@ -1,5 +1,6 @@
 """AgentWorks text webhook adapter. No publishing, no credentials in responses."""
 import json
+import logging
 import os
 import re
 from urllib.parse import urlsplit
@@ -8,6 +9,8 @@ import httpx
 
 PLATFORMS = ("instagram", "facebook", "youtube")
 MAX_RESPONSE = 512_000
+WRAPPERS = ("result","output","data","body","response","final_output","outputs","text")
+logger = logging.getLogger("studio.workflow")
 
 
 class WorkflowError(Exception):
@@ -60,25 +63,57 @@ def request_body(options, has_attachment=False):
     return {"prompt":prompt, "platforms":list(PLATFORMS)}
 
 
+def as_object(value):
+    """A dict, or a dict serialized as text (optionally inside a code fence)."""
+    if isinstance(value, str):
+        text = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", value.strip(), flags=re.I)
+        if text.startswith("{"):
+            try:
+                value = json.loads(text)
+            except ValueError:
+                return None
+    return value if isinstance(value, dict) else None
+
+
+def nested_output(obj):
+    keys = list(WRAPPERS) + [k for k in obj if re.sub(r"[^a-z]", "", str(k).lower()) == "returntext"]
+    return next((found for found in (as_object(obj.get(k)) for k in keys) if found is not None), None)
+
+
 def unwrap(payload):
     """Recognize final JSON directly or through common explicit output wrappers.
     Do not search execution traces, guess polling endpoints or count a run receipt as success.
     """
-    if not isinstance(payload, dict):
+    obj = as_object(payload)
+    if obj is None:
         raise WorkflowError("Workflow response must be a JSON object.")
-    obj = payload
-    for _ in range(5):
-        if obj.get("status") in ("failed","error","failure") or obj.get("error") and not obj.get("generation_type"):
+    seen = [obj]
+    for _ in range(6):
+        if str(obj.get("status","")).lower() in ("failed","error","failure") or obj.get("error") and not obj.get("generation_type"):
             raise WorkflowError("The workflow reported an error. Inspect the run in OneInfer.")
         if "generation_type" in obj:
             return obj
-        nested = next((obj[k] for k in ("result","output","data","body") if isinstance(obj.get(k),dict)),None)
-        if nested is None:
+        obj = nested_output(obj)
+        if obj is None:
             break
-        obj = nested
-    if any(k in payload or k in obj for k in ("run_id","execution_id","runId","executionId")) or str(obj.get("status","")).lower() in ("queued","running","accepted","pending"):
+        seen.append(obj)
+    states = {str(o.get("status","")).lower() for o in seen}
+    has_run = any(k in o for o in seen for k in ("run_id","execution_id","runId","executionId"))
+    finished = states & {"completed","complete","success","succeeded"}
+    if states & {"queued","running","accepted","pending","processing","started","in_progress"} or has_run and len(seen) == 1 and not finished:
         raise WorkflowError("OneInfer accepted the run but did not return its final JSON. Inspect the run in AgentWorks; configure the webhook to return the completed output. Do not retry blindly.")
-    raise WorkflowError("The webhook did not return the expected final workflow JSON. Inspect the external response and workflow output.")
+    raise WorkflowError("The webhook replied, but no final draft JSON was found in the response. Ask your administrator to check the server log for the response fields. Do not retry blindly.")
+
+
+def response_shape(value, depth=0):
+    """Field names and value types only. Values can hold private content, so never log them."""
+    obj = as_object(value)
+    if obj is None:
+        return type(value).__name__
+    if depth >= 3:
+        return "object"
+    shape = {re.sub(r"[^\w -]", "", str(k))[:30]: response_shape(v, depth+1) for k, v in list(obj.items())[:15]}
+    return {"json_text": shape} if isinstance(value, str) else shape
 
 
 def clean(value, limit):
@@ -176,5 +211,13 @@ async def invoke(options, attachment=False, transport=None):
     try:
         payload = json.loads(data)
     except (ValueError, UnicodeError):
-        raise WorkflowError("The webhook did not return valid JSON. Inspect the response in AgentWorks.") from None
-    return parse_result(payload)
+        raise WorkflowError(
+            "The webhook did not return valid JSON. "
+            "Inspect the response in AgentWorks."
+        ) from None
+
+    try:
+        return parse_result(payload)
+    except WorkflowError:
+        logger.warning("AgentWorks response not usable: HTTP %s, fields %s", code, json.dumps(response_shape(payload)))
+        raise

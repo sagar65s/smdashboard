@@ -39,6 +39,29 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(copies["youtube"]["keywords"],"social media, innovation")
             self.assertIn("Review",reply)
 
+    def test_serialized_and_node_outputs(self):
+        text=json.dumps(RESPONSE)
+        for response in ({"run_id":"x","status":"completed","output":text},
+                         {"status":"completed","result":{"text":"```json\n"+text+"\n```"}},
+                         {"run_id":"x","outputs":{"Return Text":RESPONSE}},
+                         text):
+            with self.subTest(response=str(response)[:60]):
+                self.assertEqual(len(w.parse_result(response)[0]),3)
+
+    def test_receipt_and_missing_output_messages_differ(self):
+        for receipt in ({"run_id":"x"},{"run_id":"x","status":"running"},{"data":{"status":"QUEUED"}}):
+            with self.subTest(receipt=receipt),self.assertRaisesRegex(w.WorkflowError,"accepted the run"):
+                w.parse_result(receipt)
+        with self.assertRaisesRegex(w.WorkflowError,"no final draft"):
+            w.parse_result({"run_id":"x","status":"completed","steps":[]})
+
+    async def test_log_has_field_names_but_no_values(self):
+        reply={"status":"completed","run_id":"private-id","output":"private words"}
+        with self.assertLogs("studio.workflow","WARNING") as logs,self.assertRaises(w.WorkflowError):
+            await w.invoke(OPTIONS,transport=httpx.MockTransport(lambda req:httpx.Response(200,json=reply)))
+        self.assertIn('"output": "str"',logs.output[0])
+        self.assertNotIn("private",logs.output[0])
+
     def test_media_and_invalid_output(self):
         for kind in ("video","image","combined"):
             variants,reply=w.parse_result({"status":"success","published":False,"generation_type":kind})
