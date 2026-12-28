@@ -173,8 +173,45 @@ async def invoke(options, attachment=False, transport=None):
                         raise WorkflowError("Workflow output exceeds the supported response size.")
     except (httpx.HTTPError, TimeoutError):
         raise WorkflowError("Webhook connection interrupted or timed out. Check AgentWorks history before retrying; no automatic retry was made.") from None
-    try:
+        try:
         payload = json.loads(data)
     except (ValueError, UnicodeError):
         raise WorkflowError("The webhook did not return valid JSON. Inspect the response in AgentWorks.") from None
+
+    # Temporary safe diagnostics for AgentWorks response
+    diagnostic_obj = payload if isinstance(payload, dict) else {}
+
+    for _ in range(5):
+        nested = next(
+            (
+                diagnostic_obj.get(key)
+                for key in ("result", "output", "data", "body")
+                if isinstance(diagnostic_obj.get(key), dict)
+            ),
+            None,
+        )
+        if nested is None:
+            break
+        diagnostic_obj = nested
+
+    if "generation_type" not in diagnostic_obj:
+        run_keys = ("run_id", "execution_id", "runId", "executionId")
+
+        print(
+            "[AgentWorks response diagnostic] "
+            + json.dumps(
+                {
+                    "http_status": code,
+                    "content_type": response.headers.get("content-type", ""),
+                    "response_status": diagnostic_obj.get("status"),
+                    "response_keys": sorted(diagnostic_obj.keys())[:25],
+                    "run_reference_fields": [
+                        key for key in run_keys
+                        if key in payload or key in diagnostic_obj
+                    ],
+                },
+                ensure_ascii=True,
+            )
+        )
+
     return parse_result(payload)
