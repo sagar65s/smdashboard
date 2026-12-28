@@ -55,4 +55,5 @@ The first command validates configuration without making a request. The second m
 ## Result callback (webhook answers HTTP 202)
 1. Set `ONEINFER_CALLBACK_SECRET` on the server to a random value of 16+ characters and redeploy.
 2. In the workflow, add an HTTP Request node on the text route: POST `<PUBLIC_BASE_URL>/ai/workflow-callback`, header `X-Crux-Callback: <the same value>`, JSON body `{"request_id": <webhook body.request_id>, "result": <the Return Text output object>}`.
-3. Keep the Return Text node. The app waits up to 180 seconds for the callback; it does not repeat the webhook POST.
+3. Image and video: set `ONEINFER_IMAGE_ENABLED` / `ONEINFER_VIDEO_ENABLED` to `true` or `false`. The webhook body carries `image_enabled` and `video_enabled`; the workflow must use them. Media results add `"media": {"type": "image" or "video", "url": "https://..."}`.
+4. Keep the Return Text node. The app waits up to 180 seconds for the callback; it does not repeat the webhook POST.

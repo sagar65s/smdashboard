@@ -1,5 +1,8 @@
 import json
 import os
+import tempfile
+from types import SimpleNamespace
+from PIL import Image
 import unittest
 from unittest.mock import patch, AsyncMock
 import httpx
@@ -83,11 +86,45 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 await w.invoke(OPTIONS,transport=reply)
         self.assertEqual(w.pending,{})
 
+    async def test_disabled_media_is_never_imported(self):
+        reply={"status":"success","published":False,"generation_type":"combined",
+               "media":{"type":"video","url":"https://cdn.example/out"},"content":RESPONSE["content"]}
+        found={}
+        def handler(req):
+            body=json.loads(req.content)
+            self.assertEqual((body["image_enabled"],body["video_enabled"]),(True,False))
+            return httpx.Response(200,json=reply)
+        with patch.dict(os.environ,{"ONEINFER_IMAGE_ENABLED":"true"}):
+            variants,message=await w.invoke(OPTIONS,transport=httpx.MockTransport(handler),media=found)
+        self.assertEqual((len(variants),found),(3,{}))
+        self.assertIn("switched off",message)
+
+    @patch.dict(os.environ,{"ONEINFER_IMAGE_ENABLED":"true","ONEINFER_VIDEO_ENABLED":"on"})
+    async def test_generated_media_is_downloaded_into_the_job(self):
+        for kind in ("image","video"):
+            reply={"status":"success","published":False,"generation_type":kind,"media":{"type":kind,"url":"https://cdn.example/out"}}
+            found={}
+            await w.invoke(OPTIONS,transport=httpx.MockTransport(lambda req:httpx.Response(200,json=reply)),media=found)
+            self.assertEqual(found,{"type":kind,"url":"https://cdn.example/out"})
+        reply={"status":"success","published":False,"generation_type":"combined",
+               "media":{"type":"image","url":"https://cdn.example/out"},"content":RESPONSE["content"]}
+        transport=httpx.MockTransport(lambda req:httpx.Response(200,json=reply))
+        real=w.invoke
+        async def call(options,attachment,media):return await real(options,attachment,transport,media)
+        with tempfile.TemporaryDirectory() as folder:
+            job={"kind":"auto","owner":1,"dir":SimpleNamespace(name=folder)}
+            async def fetch(url,path):Image.new("RGB",(20,20)).save(path,"PNG")
+            with patch.object(w,"invoke",new=call),patch.object(a,"download",new=fetch),patch.object(a,"video_allowance_left",return_value=True):
+                await a.generate(job,OPTIONS|{"kind":"auto"})
+            self.assertEqual((job["kind"],job["media"].suffix),("image",".jpg"))
+            self.assertEqual(len(job["variants"]),3)
+        self.assertIsNone(w.media_of({"media":{"type":"image","url":"http://cdn.example/x"}}))
+
     def test_media_and_invalid_output(self):
         for kind in ("video","image","combined"):
             variants,reply=w.parse_result({"status":"success","published":False,"generation_type":kind})
             self.assertEqual(variants,{})
-            self.assertIn("enabled",reply)
+            self.assertIn("no usable image or video",reply)
         for bad in ({"run_id":"x","status":"queued"},RESPONSE|{"published":True},
                     RESPONSE|{"content":{"facebook":{"post_text":""}}},RESPONSE|{"status":"failure"},[]):
             with self.subTest(bad=bad),self.assertRaises(w.WorkflowError):
@@ -100,7 +137,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(req.method,"POST")
             self.assertEqual(str(req.url),URL)
             self.assertNotIn("authorization",req.headers)
-            self.assertEqual(json.loads(req.content),OPTIONS|{"platforms":list(w.PLATFORMS)})
+            self.assertEqual(json.loads(req.content),OPTIONS|{"platforms":list(w.PLATFORMS),"image_enabled":False,"video_enabled":False})
             return httpx.Response(200,json=RESPONSE)
         variants,_=await w.invoke(OPTIONS,transport=httpx.MockTransport(handler))
         self.assertEqual(len(calls),1)
@@ -110,7 +147,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         def handler(req):
             self.assertEqual(req.headers["authorization"],"Bearer secret-test")
             body=json.loads(req.content)
-            self.assertEqual(set(body),{"prompt","platforms"})
+            self.assertEqual(set(body),{"prompt","platforms","image_enabled","video_enabled"})
             self.assertIn("Previous chat context",body["prompt"])
             self.assertIn("Latest request",body["prompt"])
             self.assertIn("attached their own media locally",body["prompt"])

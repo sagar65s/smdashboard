@@ -55,7 +55,7 @@ def model_id(kind):
 
 def model_labels():
     if workflow_agent.configured():
-        return {"text":"AgentWorks (Qwen3.8-Flash)","image":"Not enabled","video":"Not enabled"}
+        return {kind:"AgentWorks workflow" for kind in DEFAULT_MODELS}
     return {kind: MODEL_NAMES.get(model_id(kind), model_id(kind)) for kind in DEFAULT_MODELS}
 
 
@@ -175,6 +175,13 @@ def reserve(owner, kind):
                                   "video": g.get("video", 0)+int(kind == "video"), "expireAt": expires})
         transaction.set(personal, {"count": u.get("count", 0)+1, "expireAt": expires})
     increment(client.transaction())
+
+
+def video_allowance_left():
+    from storage import root
+    day = datetime.now(timezone.utc).strftime("%Y%m%d")
+    used = (root.collection("ai_usage").document(day + "-total").get().to_dict() or {}).get("video", 0)
+    return used < cap("ONEINFER_VIDEO_DAILY_LIMIT", 5, 500)
 
 
 def reserve_video(owner):
@@ -431,14 +438,36 @@ def attachment_content(prompt, job):
 async def generate(job, options):
     if workflow_agent.configured():
         job["stage"] = "Running OneInfer workflow"
+        found = {}
+        video = workflow_agent.media_enabled("video")
+        if video:
+            video = await asyncio.to_thread(video_allowance_left)
+        options = options | {"image_enabled":workflow_agent.media_enabled("image"),"video_enabled":video}
         try:
-            variants, reply = await workflow_agent.invoke(options, bool(job.get("attachment")))
+            variants, reply = await workflow_agent.invoke(options, bool(job.get("attachment")), media=found)
         except workflow_agent.WorkflowError as exc:
             raise AgentError(str(exc)) from None
         job.update(kind="text" if variants else "chat", reply=reply, variants=variants)
         if variants:
             # Keep the legacy copy shape for existing review/history code.
             job["copy"] = variants.get("facebook") or next(iter(variants.values()))
+        if found:
+            job.setdefault("copy", None)
+            job["copy"] = job["copy"] or {"title":"","caption":"","hashtags":"","cta":"","visual_prompt":""}
+            job["kind"] = "text"
+            job["stage"] = "Preparing your preview"
+            incoming = Path(job["dir"].name)/"output.download"
+            await asyncio.wait_for(download(found["url"],incoming),timeout=120)
+            job["media"] = await asyncio.to_thread(normalize,incoming,found["type"])
+            incoming.unlink(missing_ok=True)
+            job["kind"] = found["type"]
+            if found["type"] == "video":
+                # Already generated and paid for: count it, but still show it.
+                try:
+                    await asyncio.to_thread(reserve_video,job["owner"])
+                except AgentError:
+                    pass
+        elif variants:
             if job.get("attachment"):
                 job.update(kind=job["attachment_kind"],media=job["attachment"],reused_attachment=True)
                 job["reply"] += " Your own attachment was not sent to the workflow; it is available for publishing."

@@ -1134,7 +1134,8 @@ def ai_context(r):
 @app.get("/ai/jobs")
 async def ai_jobs(r: Request):
     owner_id, space_id, email = ai_context(r)
-    return {"enabled": ai_agent.available(email), "mode":"workflow" if ai_agent.workflow_agent.configured() else "direct", "video_enabled": not ai_agent.workflow_agent.configured() and ai_agent.cap("ONEINFER_VIDEO_DAILY_LIMIT", 5, 500)>0,
+    return {"enabled": ai_agent.available(email), "mode":"workflow" if ai_agent.workflow_agent.configured() else "direct", "image_enabled": not ai_agent.workflow_agent.configured() or ai_agent.workflow_agent.media_enabled("image"),
+            "video_enabled": (not ai_agent.workflow_agent.configured() or ai_agent.workflow_agent.media_enabled("video")) and ai_agent.cap("ONEINFER_VIDEO_DAILY_LIMIT", 5, 500)>0,
             "models": ai_agent.model_labels(), "video_options": ai_agent.video_options(), "jobs": [ai_agent.snapshot(j) for j in ai_agent.owned_jobs(owner_id,space_id)]}
 
 

@@ -1,7 +1,7 @@
 /* OneInfer creator: results are private to the current workspace and provisional. */
 (() => {
   const el = id => document.getElementById("ai-" + id);
-  let scope, result, records = [], enabled = false, videoEnabled = false, workflowMode=false;
+  let scope, result, records = [], enabled = false, imageEnabled = false, videoEnabled = false, workflowMode=false;
   let loading = false, transfer = false, publishing = false, mediaReady = false, consentGranted = false, timer, pendingNonce, pendingFingerprint;
   const receipts = new Map(), turnNodes = new Map();
   let attachment=null, attachmentURL;
@@ -65,8 +65,8 @@
     el("provider").dataset.ready = String(enabled);
     el("provider").title = enabled ? "OneInfer configured" : "OneInfer is not enabled";
     el("provider-label").textContent=workflowMode?"OneInfer · Workflow":"OneInfer";
-    for(const b of el("empty").querySelectorAll("[data-media-example]")) b.hidden=workflowMode;
-    el("footnote").textContent=workflowMode?"Content only · Your attachments stay in Studio. Each request may use OneInfer credits. Nothing publishes automatically.":"Each message may use OneInfer credits; photos or sampled video frames are sent for analysis. No automatic publishing.";
+    for(const b of el("empty").querySelectorAll("[data-media]")) b.hidden=!(b.dataset.media==="video"?videoEnabled:imageEnabled);
+    el("footnote").textContent=workflowMode?"Your attachments stay in Studio. Each request may use OneInfer credits. Nothing publishes automatically.":"Each message may use OneInfer credits; photos or sampled video frames are sent for analysis. No automatic publishing.";
     el("attach").title=workflowMode?"Attach your own media for publishing; describe it in your prompt":"Attach photo or video";
     el("generate").disabled = !enabled || busy || publishing;
     el("attach").disabled = busy || publishing || !enabled;
@@ -117,7 +117,7 @@
   window.aiReset=()=>{
     clearTimeout(timer);epoch++;scope=undefined;records=[];chatId=null;
     setHistoryOpen(false);el("search-input").value="";
-    enabled=videoEnabled=workflowMode=loading=transfer=publishing=mediaReady=consentGranted=false;
+    enabled=imageEnabled=videoEnabled=workflowMode=loading=transfer=publishing=mediaReady=consentGranted=false;
     receipts.clear();turnNodes.clear();pendingNonce=pendingFingerprint=undefined;
     clearAttachment();el("form").reset();el("turns").replaceChildren();el("empty").hidden=false;
     clearView();message("");renderHistory();controls();
@@ -310,7 +310,7 @@
     const e=epoch,space=scope,sequence=++updateSequence;
     const state=await api("ai/jobs",undefined,space);
     if(e!==epoch||sequence!==updateSequence||!active()||!state)return;
-    enabled=state.enabled;videoEnabled=state.video_enabled;workflowMode=state.mode==="workflow";records=state.jobs;
+    enabled=state.enabled;imageEnabled=state.image_enabled;videoEnabled=state.video_enabled;workflowMode=state.mode==="workflow";records=state.jobs;
     if(chatId===null)chatId=groups()[0]?.id||newId();
     renderTurns();renderHistory();
     if(result&&!records.some(j=>j.id===result.id)&&!publishing&&!transfer)clearView();

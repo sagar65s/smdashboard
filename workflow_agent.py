@@ -1,4 +1,4 @@
-"""AgentWorks text webhook adapter. No publishing, no credentials in responses."""
+"""AgentWorks webhook adapter. No publishing, no credentials in responses."""
 import asyncio
 import hmac
 import json
@@ -14,7 +14,8 @@ PLATFORMS = ("instagram", "facebook", "youtube")
 MAX_RESPONSE = 512_000
 WRAPPERS = ("result","output","data","body","response","final_output","outputs","text")
 logger = logging.getLogger("studio.workflow")
-CALLBACK_WAIT = 180
+# Video generation can take several minutes.
+CALLBACK_WAIT = 600
 # Runs waiting for the workflow to POST its result back. In memory: one web worker.
 pending = {}
 
@@ -52,6 +53,11 @@ def usable():
         return False
 
 
+def media_enabled(kind):
+    """Image and video cost much more than text, so each is off unless switched on."""
+    return os.getenv("ONEINFER_" + kind.upper() + "_ENABLED", "").strip().lower() in ("true","1","yes","on")
+
+
 def callback_secret():
     value = os.getenv("ONEINFER_CALLBACK_SECRET", "").strip()
     return value if len(value) >= 16 else ""
@@ -85,7 +91,9 @@ def request_body(options, has_attachment=False):
                   + "\nLatest request: " + prompt)
     if has_attachment:
         prompt += "\nThe user attached their own media locally. Write caption text from their description only; do not claim to have seen the attachment."
-    return {"prompt":prompt, "platforms":list(PLATFORMS)}
+    # The workflow reads these flags so that it does not generate (and bill) disabled media.
+    return {"prompt":prompt, "platforms":list(PLATFORMS),
+            **{kind+"_enabled": bool(options.get(kind+"_enabled", media_enabled(kind))) for kind in ("image","video")}}
 
 
 def as_object(value):
@@ -162,7 +170,18 @@ def tags(values, limit=20, hashtag=True):
     return (" " if hashtag else ", ").join(out)[:400]
 
 
-def parse_result(payload):
+def media_of(obj):
+    """The generated file named by the final result, or None. Downloaded and checked by the caller."""
+    item = as_object(obj.get("media"))
+    if item is None:
+        return None
+    kind, url = str(item.get("type","")).lower(), item.get("url")
+    if kind not in ("image","video") or not isinstance(url,str) or not url.startswith("https://") or len(url) > 12000:
+        return None
+    return {"type":kind, "url":url}
+
+
+def parse_result(payload, allowed=None):
     obj = unwrap(payload)
     if obj.get("status") != "success":
         raise WorkflowError("The workflow did not report a successful final result.")
@@ -171,11 +190,20 @@ def parse_result(payload):
     kind = obj.get("generation_type")
     if kind not in ("content","image","video","combined"):
         raise WorkflowError("The workflow returned an unsupported generation type.")
+    media = None if kind == "content" else media_of(obj)
+    off = bool(media) and not (media_enabled(media["type"]) if allowed is None else allowed.get(media["type"]))
+    if off:
+        media = None
     content = obj.get("content")
     if not isinstance(content,dict):
-        if kind != "content":
-            return {}, "Image and video generation are not enabled in this workflow integration yet. Ask for text content or upload your own media."
-        raise WorkflowError("Workflow output has no platform content.")
+        if off:
+            return {}, "Image or video generation is switched off. Ask for text content or upload your own media."
+        if media:
+            content = {}
+        elif kind != "content":
+            return {}, "The workflow returned no usable image or video link. Check the media step in AgentWorks."
+        else:
+            raise WorkflowError("Workflow output has no platform content.")
     topic = clean(obj.get("topic"),100) or "Social media draft"
     variants = {}
     for key, value in content.items():
@@ -191,17 +219,21 @@ def parse_result(payload):
             "cta":clean(value.get("cta"),100),"visual_prompt":"",
             "keywords":tags(value.get("tags"),20,False) if platform=="youtube" else "",
         }
-    if not variants:
-        if kind in ("image","video","combined"):
-            return {}, "Media generation is not enabled yet. Ask for text content or upload your own media."
+    if not variants and not media:
+        if off:
+            return {}, "Image or video generation is switched off. Ask for text content or upload your own media."
+        if kind != "content":
+            return {}, "The workflow returned no usable image or video link. Check the media step in AgentWorks."
         raise WorkflowError("The workflow returned no usable Instagram, Facebook or YouTube draft.")
     reply = "Your draft content is ready. Review a platform version before publishing."
-    if kind != "content":
-        reply += " Only text was imported; generated image and video output are not supported yet."
+    if off:
+        reply += " Image or video generation is switched off, so only text was imported."
+    elif kind != "content" and not media:
+        reply += " The workflow returned no usable image or video link, so only text was imported."
     return variants, reply
 
 
-async def invoke(options, attachment=False, transport=None):
+async def invoke(options, attachment=False, transport=None, media=None):
     body = request_body(options, attachment)
     request_id = ""
     if callback_secret():
@@ -209,12 +241,12 @@ async def invoke(options, attachment=False, transport=None):
         # Registered before sending: the callback can arrive before the receipt.
         pending[request_id] = asyncio.get_running_loop().create_future()
     try:
-        return await run(body, pending.get(request_id), transport)
+        return await run(body, pending.get(request_id), transport, media)
     finally:
         pending.pop(request_id, None)
 
 
-async def run(body, waiting, transport):
+async def run(body, waiting, transport, media):
     url = webhook_url()
     if not usable():
         raise WorkflowError("Invalid workflow authentication configuration.")
@@ -260,7 +292,14 @@ async def run(body, waiting, transport):
         except TimeoutError:
             raise WorkflowError("The workflow started but did not send its result back. Check its HTTP Request step in AgentWorks before retrying.") from None
     try:
-        return parse_result(payload)
+        # Judge the reply against the switches that were sent with this request.
+        allowed = {kind: body[kind+"_enabled"] for kind in ("image","video")}
+        result = parse_result(payload, allowed)
+        obj = unwrap(payload)
+        found = None if obj.get("generation_type") == "content" else media_of(obj)
+        if media is not None and found and allowed[found["type"]]:
+            media.update(found)
+        return result
     except WorkflowError:
         logger.warning("AgentWorks response not usable: HTTP %s, fields %s", code, json.dumps(response_shape(payload)))
         raise
