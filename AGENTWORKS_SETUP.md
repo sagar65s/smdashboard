@@ -51,3 +51,8 @@ The first command validates configuration without making a request. The second m
 - The workflow's supported media branches may return content concepts; actual media generation is not imported by the adapter.
 - For any publishing action the user must select the destinations and confirm. YouTube requires an MP4 and Instagram requires an image or video. YouTube keywords are displayed separately; the existing composer has no separate YouTube tags field.
 - External webhook authentication and response timing still need real testing. There is no auto-retry of webhook POSTs; the client allows up to 180 seconds of response inactivity. Code handles invalid configuration, access/credit/rate-limit errors, timeouts, invalid output, and run receipts that lack final output.
+
+## Result callback (webhook answers HTTP 202)
+1. Set `ONEINFER_CALLBACK_SECRET` on the server to a random value of 16+ characters and redeploy.
+2. In the workflow, add an HTTP Request node on the text route: POST `<PUBLIC_BASE_URL>/ai/workflow-callback`, header `X-Crux-Callback: <the same value>`, JSON body `{"request_id": <webhook body.request_id>, "result": <the Return Text output object>}`.
+3. Keep the Return Text node. The app waits up to 180 seconds for the callback; it does not repeat the webhook POST.

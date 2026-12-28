@@ -62,6 +62,27 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"output": "str"',logs.output[0])
         self.assertNotIn("private",logs.output[0])
 
+    async def test_callback_delivers_result_after_receipt(self):
+        def handler(req):
+            request_id=json.loads(req.content)["request_id"]
+            self.assertTrue(w.deliver(request_id,json.dumps(RESPONSE)))
+            self.assertFalse(w.deliver(request_id,RESPONSE))
+            return httpx.Response(202,json={"execution_id":"x","status":"queued"})
+        with patch.dict(os.environ,{"ONEINFER_CALLBACK_SECRET":"s"*32}):
+            variants,_=await w.invoke(OPTIONS,transport=httpx.MockTransport(handler))
+            self.assertTrue(w.callback_authorized("s"*32))
+            self.assertFalse(w.callback_authorized("wrong"))
+        self.assertEqual(len(variants),3)
+        self.assertEqual(w.pending,{})
+        self.assertFalse(w.callback_authorized(""))
+
+    async def test_callback_that_never_arrives(self):
+        reply=httpx.MockTransport(lambda req:httpx.Response(202,json={"execution_id":"x","status":"queued"}))
+        with patch.dict(os.environ,{"ONEINFER_CALLBACK_SECRET":"s"*32}),patch.object(w,"CALLBACK_WAIT",0.01):
+            with self.assertRaisesRegex(w.WorkflowError,"did not send its result back"):
+                await w.invoke(OPTIONS,transport=reply)
+        self.assertEqual(w.pending,{})
+
     def test_media_and_invalid_output(self):
         for kind in ("video","image","combined"):
             variants,reply=w.parse_result({"status":"success","published":False,"generation_type":kind})

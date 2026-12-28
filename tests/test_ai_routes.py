@@ -112,6 +112,18 @@ class AgentRoutes(unittest.TestCase):
             self.assertEqual(reserve.call_count,1)
             a.jobs[job["id"]]["dir"].cleanup()
 
+    def test_workflow_callback_needs_the_secret(self):
+        c=client()
+        with patch.dict(os.environ,{"ONEINFER_CALLBACK_SECRET":"s"*32}),patch.object(a.workflow_agent,"deliver",return_value=True) as deliver:
+            body={"request_id":"a"*32,"result":{"status":"success","note":"x"*20000}}
+            self.assertEqual(c.post("/ai/workflow-callback",json=body).status_code,403)
+            deliver.assert_not_called()
+            headers={"X-Crux-Callback":"s"*32,"Origin":"https://elsewhere.example"}
+            self.assertEqual(c.post("/ai/workflow-callback",json=body,headers=headers).status_code,200)
+            deliver.assert_called_once_with("a"*32,body["result"])
+            deliver.return_value=False
+            self.assertEqual(c.post("/ai/workflow-callback",json=body,headers=headers).status_code,404)
+
     def test_quota_persists(self):
         owner=secrets.randbelow(10**9)+10000000
         a.reserve(owner,"text")

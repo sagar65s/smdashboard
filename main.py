@@ -84,13 +84,21 @@ def home(r: Request):
 
 @app.middleware("http")
 async def security(req: Request, call_next):
-    if req.method == "POST" and (
+    # AgentWorks is not a browser: its result callback uses a shared secret instead.
+    callback = req.method == "POST" and req.url.path == "/ai/workflow-callback"
+    if callback:
+        if not ai_agent.workflow_agent.callback_authorized(req.headers.get("x-crux-callback", "")):
+            return JSONResponse({"detail": "Unauthorized"}, 403)
+        size = req.headers.get("content-length", "")
+        if not size.isdigit() or int(size) > ai_agent.workflow_agent.MAX_RESPONSE:
+            return JSONResponse({"detail": "Request too large"}, 413)
+    if req.method == "POST" and not callback and (
         req.headers.get("x-crux") != "1" or req.headers.get("origin") != origin
     ):
         return JSONResponse(
             {"detail": "Open dashboard at configured PUBLIC_BASE_URL"}, 403
         )
-    if req.method == "POST" and req.url.path not in ("/posts", "/ai/generate") and (
+    if req.method == "POST" and not callback and req.url.path not in ("/posts", "/ai/generate") and (
         not req.headers.get("content-length", "").isdigit()
         or int(req.headers["content-length"]) > 8192
     ):
@@ -1153,6 +1161,14 @@ async def ai_generate(r: Request):
         return ai_agent.snapshot(result)
     except ai_agent.AgentError as exc:
         raise HTTPException(400,str(exc)) from None
+
+
+@app.post("/ai/workflow-callback")
+async def ai_workflow_callback(r: Request):
+    body = await json_object(r)
+    require(ai_agent.workflow_agent.deliver(body.get("request_id"), body.get("result", body)),
+            "Unknown or finished request.", 404)
+    return {}
 
 
 @app.get("/ai/media/{job_id}")

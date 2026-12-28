@@ -1,8 +1,11 @@
 """AgentWorks text webhook adapter. No publishing, no credentials in responses."""
+import asyncio
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 from urllib.parse import urlsplit
 
 import httpx
@@ -11,6 +14,9 @@ PLATFORMS = ("instagram", "facebook", "youtube")
 MAX_RESPONSE = 512_000
 WRAPPERS = ("result","output","data","body","response","final_output","outputs","text")
 logger = logging.getLogger("studio.workflow")
+CALLBACK_WAIT = 180
+# Runs waiting for the workflow to POST its result back. In memory: one web worker.
+pending = {}
 
 
 class WorkflowError(Exception):
@@ -44,6 +50,25 @@ def usable():
         return len(token) <= 8192 and not any(ord(c)<32 or ord(c)>126 for c in token)
     except WorkflowError:
         return False
+
+
+def callback_secret():
+    value = os.getenv("ONEINFER_CALLBACK_SECRET", "").strip()
+    return value if len(value) >= 16 else ""
+
+
+def callback_authorized(value):
+    secret = callback_secret()
+    return bool(secret) and hmac.compare_digest(str(value).encode(), secret.encode())
+
+
+def deliver(request_id, result):
+    """Hand a called-back result to its waiting run. Each ID is accepted once."""
+    waiting = pending.get(request_id) if isinstance(request_id, str) else None
+    if waiting is None or waiting.done():
+        return False
+    waiting.set_result(result)
+    return True
 
 
 def request_body(options, has_attachment=False):
@@ -177,6 +202,19 @@ def parse_result(payload):
 
 
 async def invoke(options, attachment=False, transport=None):
+    body = request_body(options, attachment)
+    request_id = ""
+    if callback_secret():
+        request_id = body["request_id"] = secrets.token_hex(16)
+        # Registered before sending: the callback can arrive before the receipt.
+        pending[request_id] = asyncio.get_running_loop().create_future()
+    try:
+        return await run(body, pending.get(request_id), transport)
+    finally:
+        pending.pop(request_id, None)
+
+
+async def run(body, waiting, transport):
     url = webhook_url()
     if not usable():
         raise WorkflowError("Invalid workflow authentication configuration.")
@@ -187,7 +225,7 @@ async def invoke(options, attachment=False, transport=None):
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(180,connect=15),trust_env=False,
                                      follow_redirects=False,transport=transport) as client:
-            async with client.stream("POST",url,json=request_body(options,attachment),headers=headers) as response:
+            async with client.stream("POST",url,json=body,headers=headers) as response:
                 code = response.status_code
                 if code in (401,403):
                     raise WorkflowError("Webhook authorization failed. Verify its URL, activation and required authentication.")
@@ -216,6 +254,11 @@ async def invoke(options, attachment=False, transport=None):
             "Inspect the response in AgentWorks."
         ) from None
 
+    if waiting is not None and code == 202:
+        try:
+            payload = await asyncio.wait_for(waiting, CALLBACK_WAIT)
+        except TimeoutError:
+            raise WorkflowError("The workflow started but did not send its result back. Check its HTTP Request step in AgentWorks before retrying.") from None
     try:
         return parse_result(payload)
     except WorkflowError:
