@@ -1,5 +1,6 @@
 import asyncio, logging, sqlite3
 import ai_agent
+import chat_store
 from google.api_core.exceptions import GoogleAPICallError
 from single_server import exclusive_worker
 from google_access import MANUAL, revoke_google
@@ -1112,6 +1113,10 @@ async def remove_workspace(wid: int, r: Request):
         c.execute("delete from notices where substr(sid,65)=?", (str(wid),))
         c.execute("delete from workspaces where id=? and owner=?", (wid, account["id"]))
         c.execute("delete from deletion_attempts where owner=?", (account["id"],))
+    try:
+        await asyncio.to_thread(chat_store.delete_turns, account["id"], int(wid), lambda t: True)
+    except Exception:
+        logging.warning("Chat history cleanup incomplete for a deleted workspace")
     for name in files:
         try:
             if re.fullmatch(r"[a-f0-9]{44}\.(jpg|mp4)", name):
@@ -1136,7 +1141,8 @@ async def ai_jobs(r: Request):
     owner_id, space_id, email = ai_context(r)
     return {"enabled": ai_agent.available(email), "mode":"workflow" if ai_agent.workflow_agent.configured() else "direct", "image_enabled": not ai_agent.workflow_agent.configured() or ai_agent.workflow_agent.media_enabled("image"),
             "video_enabled": (not ai_agent.workflow_agent.configured() or ai_agent.workflow_agent.media_enabled("video")) and ai_agent.cap("ONEINFER_VIDEO_DAILY_LIMIT", 5, 500)>0,
-            "models": ai_agent.model_labels(), "video_options": ai_agent.video_options(), "jobs": [ai_agent.snapshot(j) for j in ai_agent.owned_jobs(owner_id,space_id)]}
+            "models": ai_agent.model_labels(), "video_options": ai_agent.video_options(),
+            "jobs": await asyncio.to_thread(ai_agent.all_turns, owner_id, space_id)}
 
 
 @app.post("/ai/generate")
@@ -1172,21 +1178,43 @@ async def ai_workflow_callback(r: Request):
     return {}
 
 
+async def ai_file(owner_id, space_id, job_id, field):
+    """From the running server if still there, otherwise from saved history."""
+    job = next((j for j in ai_agent.owned_jobs(owner_id,space_id) if j["id"]==job_id),None)
+    if job and job.get(field) and job[field].is_file():
+        return job[field]
+    return await asyncio.to_thread(chat_store.media, owner_id, space_id, job_id, field)
+
+
+@app.post("/ai/chats/{conversation_id}/delete")
+async def ai_delete_chat(conversation_id: str, r: Request):
+    owner_id, space_id, _ = ai_context(r)
+    require(re.fullmatch(r"[a-f0-9]{32}", conversation_id), "Unknown chat.", 404)
+    mine = [j for j in ai_agent.owned_jobs(owner_id,space_id)
+            if j.get("conversation_id", ai_agent.LEGACY_CHAT)==conversation_id]
+    require(all(j["status"]!="running" for j in mine), "Wait for this chat to finish replying.", 409)
+    await asyncio.to_thread(chat_store.delete_turns, owner_id, space_id,
+                            lambda t: t["conversation_id"]==conversation_id)
+    for job in mine:
+        if job.get("dir"):
+            job["dir"].cleanup()
+        ai_agent.jobs.pop(job["id"],None)
+    return {}
+
+
 @app.get("/ai/media/{job_id}")
 async def ai_media(job_id: str, r: Request):
     owner_id, space_id, _ = ai_context(r)
-    result = next((j for j in ai_agent.owned_jobs(owner_id,space_id) if j["id"]==job_id),None)
-    require(result and result.get("media") and result["media"].is_file(), "Creative preview expired or unavailable.",404)
-    path = result["media"]
+    path = await ai_file(owner_id,space_id,job_id,"media")
+    require(path, "Creative preview expired or unavailable.",404)
     return FileResponse(path,media_type="video/mp4" if path.suffix==".mp4" else "image/jpeg")
 
 
 @app.get("/ai/attachment/{job_id}")
 async def ai_attachment(job_id: str, r: Request):
     owner_id, space_id, _ = ai_context(r)
-    result = next((j for j in ai_agent.owned_jobs(owner_id,space_id) if j["id"]==job_id),None)
-    require(result and result.get("attachment") and result["attachment"].is_file(), "Attachment expired or unavailable.",404)
-    path = result["attachment"]
+    path = await ai_file(owner_id,space_id,job_id,"attachment")
+    require(path, "Attachment expired or unavailable.",404)
     return FileResponse(path,media_type="video/mp4" if path.suffix==".mp4" else "image/jpeg")
 
 
@@ -1197,5 +1225,6 @@ async def ai_discard(job_id: str, r: Request):
     require(result and result["status"]!="running", "Creative unavailable or still generating.",404)
     if result.get("dir"):
         result["dir"].cleanup()
+    await asyncio.to_thread(chat_store.delete_turns, owner_id, space_id, lambda t: t["id"]==job_id)
     ai_agent.jobs.pop(job_id,None)
     return {}

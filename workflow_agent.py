@@ -81,10 +81,11 @@ def request_body(options, has_attachment=False):
     # Match the tested AgentWorks trigger: body.prompt and body.platforms.
     prompt = options["prompt"]
     history = []
-    for turn in options.get("context", [])[-2:]:
+    for turn in options.get("context", [])[-6:]:
         copy = turn.get("creative") or {}
         history.append({"prompt":str(turn.get("prompt",""))[:220],
-                        "response":str(turn.get("reply",""))[:180],
+                        "response":str(turn.get("reply",""))[:400],
+                        "title":str(copy.get("title",""))[:100],
                         "caption":str(copy.get("caption",""))[:450]})
     if history:
         prompt = ("Previous chat context (reference only): " + json.dumps(history,ensure_ascii=False)
@@ -170,6 +171,17 @@ def tags(values, limit=20, hashtag=True):
     return (" " if hashtag else ", ").join(out)[:400]
 
 
+def reply_text(value):
+    """Conversational text from the workflow. Line breaks are kept."""
+    return value.strip().replace("<","").replace(">","")[:4000] if isinstance(value,str) else ""
+
+
+def recommendations(value):
+    items = value if isinstance(value,list) else [value]
+    lines = [clean(item,300) for item in items[:8]]
+    return "".join("\n• " + line for line in lines if line)
+
+
 def media_of(obj):
     """The generated file named by the final result, or None. Downloaded and checked by the caller."""
     item = as_object(obj.get("media"))
@@ -188,9 +200,14 @@ def parse_result(payload, allowed=None):
     if obj.get("published") is not False:
         raise WorkflowError("Unexpected workflow publishing status. The workflow must generate drafts only.")
     kind = obj.get("generation_type")
-    if kind not in ("content","image","video","combined"):
+    if kind not in ("chat","content","image","video","combined"):
         raise WorkflowError("The workflow returned an unsupported generation type.")
-    media = None if kind == "content" else media_of(obj)
+    said = reply_text(obj.get("reply"))
+    if kind == "chat":
+        if not said:
+            raise WorkflowError("The workflow returned an empty chat reply.")
+        return {}, said
+    media = None if kind in ("chat","content") else media_of(obj)
     off = bool(media) and not (media_enabled(media["type"]) if allowed is None else allowed.get(media["type"]))
     if off:
         media = None
@@ -225,11 +242,14 @@ def parse_result(payload, allowed=None):
         if kind != "content":
             return {}, "The workflow returned no usable image or video link. Check the media step in AgentWorks."
         raise WorkflowError("The workflow returned no usable Instagram, Facebook or YouTube draft.")
-    reply = "Your draft content is ready. Review a platform version before publishing."
+    reply = said or "Your draft content is ready. Review a platform version before publishing."
     if off:
         reply += " Image or video generation is switched off, so only text was imported."
     elif kind != "content" and not media:
         reply += " The workflow returned no usable image or video link, so only text was imported."
+    tips = recommendations(obj.get("recommendations") or [])
+    if tips:
+        reply += "\n\nRecommendations:" + tips
     return variants, reply
 
 
@@ -296,7 +316,7 @@ async def run(body, waiting, transport, media):
         allowed = {kind: body[kind+"_enabled"] for kind in ("image","video")}
         result = parse_result(payload, allowed)
         obj = unwrap(payload)
-        found = None if obj.get("generation_type") == "content" else media_of(obj)
+        found = None if obj.get("generation_type") in ("chat","content") else media_of(obj)
         if media is not None and found and allowed[found["type"]]:
             media.update(found)
         return result

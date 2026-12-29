@@ -47,9 +47,25 @@
       const match=q?c.jobs.find(matches):c.jobs.at(-1);
       const snippet=q?fields(match||{}).find(v=>String(v||"").toLowerCase().includes(q)):match?.reply||match?.prompt;
       b.append(node("strong","",c.title),node("small","",(snippet||"Conversation").slice(0,110)));
-      b.onclick=()=>selectChat(c.id);list.append(b);
+      b.onclick=()=>selectChat(c.id);
+      const drop=node("button","ai-history-delete","×");drop.type="button";drop.disabled=historyLocked();
+      drop.title="Delete this chat";drop.setAttribute("aria-label","Delete chat "+c.title);drop.onclick=()=>deleteChat(c);
+      const row=node("div","ai-history-row");row.append(b,drop);list.append(row);
     }
     if(!chats.length)list.append(node("p","",q?"No matching conversations.":"No recent conversations."));
+  }
+  async function deleteChat(chat){
+    if(!active()||historyLocked())return;
+    const e=epoch,space=scope;
+    if(!await askAction("Delete this chat and its images and videos? This cannot be undone. Published posts stay online."))return;
+    if(e!==epoch||!active())return;
+    try{
+      await api("ai/chats/"+chat.id+"/delete",{},space);
+      if(e!==epoch||!active())return;
+      ++updateSequence;records=records.filter(j=>chatOf(j)!==chat.id);
+      if(chatId===chat.id){chatId=newId();clearView();}
+      renderTurns();renderHistory();await update();
+    }catch(err){if(e===epoch&&active())message(err.message,"error");}
   }
   const active = () => scope === workspaceId && Boolean(data) && !switching;
   function message(text, type = "info") {

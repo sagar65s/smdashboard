@@ -21,6 +21,7 @@
 !policies/*.html
 
 !ai_agent.py
+!chat_store.py
 
 !workflow_agent.py
 !check_workflow.py

@@ -36,14 +36,13 @@
         operator has access to the server and backups.
       </p>
       <h2>Optional AI Studio</h2>
-      <p>When you confirm an AI generation, Studio sends your entered message and up to five recent completed turns in the selected conversation within the same workspace,
+      <p>When you confirm an AI generation, Studio sends your entered message and up to six recent completed turns in the selected conversation within the same workspace,
         including their generated text and visual descriptions to OneInfer and its selected inference provider. In direct model mode, if you attach a photo or video, Studio validates and temporarily stores the attachment and sends a resized photo or sampled video frames to OneInfer for visual analysis. In AgentWorks workflow mode, only text prompts and recent text context are sent to OneInfer; uploaded media remains in Studio for review and publishing. The full MP4 and its audio are not sent for AI analysis. The original MP4 or normalized photo is available for review and publishing. Attachment URLs require your authenticated workspace session.
         OneInfer may process and retain requests according to its own terms and privacy
         practices. Do not include confidential or third-party personal information in prompts.
         Studio does not automatically send your connected social account tokens, Google user
-        data, channel details or posts retrieved from social platforms to OneInfer. The generated preview is temporary
-        (up to one hour after completion, or until the server restarts); when you
-        save or publish it through Studio, it becomes part of your regular Studio records.
+        data, channel details or posts retrieved from social platforms to OneInfer. AI Agent chats, including generated images and videos and attached files, are saved encrypted in the
+        operator's database until you delete the chat or the workspace.
         Studio records per-user and aggregate daily generation counts to protect shared
         credits. The operator should configure daily limits and a retention policy for
         these counters. Review <a href="https://oneinfer.ai/">OneInfer</a> before generating.</p>

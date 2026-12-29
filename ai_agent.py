@@ -563,22 +563,36 @@ def prune():
             jobs.pop(id,None)
 
 
+def save_history(job, status):
+    import chat_store
+    files = {name: job[name] for name in ("media","attachment") if job.get(name)}
+    chat_store.save(job["owner"],job["space"],snapshot(job) | {"status":status},files)
+
+
 async def execute(job, options):
+    status = "failed"
     try:
         await asyncio.wait_for(generate(job,options),timeout=1000)
-        job["status"] = "ready"
+        status = "ready"
         job["stage"] = "Ready to review"
     except Exception as exc:
         logger.warning("AI generation failed (%s)",type(exc).__name__)
         job["error"] = str(exc) if isinstance(exc,AgentError) else "Generation did not complete. Check OneInfer usage before retrying."
-        job["status"] = "partial" if job.get("copy") else "failed"
+        status = "partial" if job.get("copy") else "failed"
         job["stage"] = "Copy ready; media unavailable" if job.get("copy") else "Generation failed"
         if job.get("dir") and not job.get("attachment"):
             job["dir"].cleanup()
             job["dir"] = None
         job["media"] = None
-    finally:
-        job["expires"] = time.monotonic()+TTL
+    # The job stays "running" until it is saved, so it cannot be deleted halfway.
+    if "owner" in job:
+        try:
+            await asyncio.to_thread(save_history,job,status)
+        except Exception as exc:
+            logger.warning("Chat history not saved (%s)",type(exc).__name__)
+            job["error"] = (job.get("error","") + " This chat could not be saved to history. Database storage may be full.").strip()
+    job["status"] = status
+    job["expires"] = time.monotonic()+TTL
 
 
 async def start(owner, space, options, attachment=None):
@@ -586,6 +600,8 @@ async def start(owner, space, options, attachment=None):
     if workflow_agent.configured() and options["kind"] in ("image","video"):
         raise AgentError("This AgentWorks integration currently supports content generation only.")
     conversation_id = options.get("conversation_id", LEGACY_CHAT)
+    # Loaded before the checks below: nothing may await between them and registering the job.
+    turns = await asyncio.to_thread(all_turns,owner,space) if options["kind"] == "auto" else []
     previous = next((j for j in jobs.values() if j["owner"]==owner and j["space"]==space and j["nonce"]==options["nonce"] and j.get("conversation_id", LEGACY_CHAT)==conversation_id),None)
     if previous:
         return previous
@@ -597,12 +613,12 @@ async def start(owner, space, options, attachment=None):
     id = secrets.token_hex(16)
     if options["kind"] == "auto":
         # Context is scoped to the authenticated owner, workspace and selected chat.
-        same_chat = [j for j in owned_jobs(owner,space) if j.get("conversation_id", LEGACY_CHAT)==conversation_id and j["status"] in ("ready","partial")]
-        context = [{"prompt":j.get("prompt","")[:1800],"kind":j["kind"],"reply":j.get("reply","")[:1800],
-                    "creative":j.get("copy")} for j in same_chat[-5:]]
+        same_chat = [t for t in turns if t["conversation_id"]==conversation_id and t["status"] in ("ready","partial")]
+        context = [{"prompt":t.get("prompt","")[:1800],"kind":t["kind"],"reply":t.get("reply","")[:1800],
+                    "creative":t.get("copy")} for t in same_chat[-6:]]
         options = options | {"context":context}
     job = {"id":id,"owner":owner,"space":space,"conversation_id":conversation_id,"nonce":options["nonce"],"kind":options["kind"],"prompt":options["prompt"],"reply":"",
-           "status":"running","stage":"Checking generation allowance","expires":float("inf"),
+           "status":"running","stage":"Checking generation allowance","expires":float("inf"),"created":time.time(),
            "copy":None,"media":None,"error":"","dir":None}
     jobs[id]=job
     try:
@@ -627,12 +643,24 @@ async def start(owner, space, options, attachment=None):
 
 
 def snapshot(job):
-    return {k:job[k] for k in ("id","kind","status","stage","error","copy")} | {"conversation_id":job.get("conversation_id", LEGACY_CHAT),"variants":job.get("variants",{}),"has_media":bool(job.get("media")),"prompt":job.get("prompt",""),"reply":job.get("reply",""),"attachment_kind":job.get("attachment_kind"),"attachment_name":job.get("attachment_name"),"reused_attachment":bool(job.get("reused_attachment"))}
+    return {k:job[k] for k in ("id","kind","status","stage","error","copy")} | {"conversation_id":job.get("conversation_id", LEGACY_CHAT),"variants":job.get("variants",{}),"has_media":bool(job.get("media")),"prompt":job.get("prompt",""),"reply":job.get("reply",""),"attachment_kind":job.get("attachment_kind"),"attachment_name":job.get("attachment_name"),"reused_attachment":bool(job.get("reused_attachment")),"created":job.get("created",0)}
 
 
 def owned_jobs(owner, space):
     prune()
     return [j for j in jobs.values() if j["owner"]==owner and j["space"]==space]
+
+
+def all_turns(owner, space):
+    """Saved history plus the jobs still in memory, oldest first."""
+    try:
+        import chat_store
+        turns = {t["id"]: t for t in chat_store.history(owner,space)}
+    except Exception as exc:
+        logger.warning("Chat history unavailable (%s)",type(exc).__name__)
+        turns = {}
+    turns.update({j["id"]: snapshot(j) for j in owned_jobs(owner,space)})
+    return sorted(turns.values(), key=lambda t: t.get("created",0))
 
 
 async def maintenance():

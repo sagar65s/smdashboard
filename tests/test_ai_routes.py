@@ -124,6 +124,42 @@ class AgentRoutes(unittest.TestCase):
             deliver.return_value=False
             self.assertEqual(c.post("/ai/workflow-callback",json=body,headers=headers).status_code,404)
 
+    def test_history_is_saved_private_and_deletable(self):
+        import asyncio
+        import chat_store
+        one,two=self.login(),self.login()
+        space=int(one.params["workspace"])
+        from settings import db
+        with db() as con:
+            owner=con.execute("select owner from workspaces where id=?",(space,)).fetchone()[0]
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path=Path(directory.name)/"out.jpg"
+        content=secrets.token_bytes(chat_store.PART+10)
+        path.write_bytes(content)
+        chat,id="c"*32,secrets.token_hex(16)
+        job={"id":id,"owner":owner,"space":space,"conversation_id":chat,"nonce":"b"*32,"kind":"image",
+             "prompt":"Make a post","reply":"Done","status":"running","stage":"Working","expires":float("inf"),
+             "created":time.time(),"copy":None,"media":path,"error":"","dir":directory}
+        async def fake(job,options):pass
+        with patch.object(a,"generate",new=fake):
+            asyncio.run(a.execute(job,{}))
+        # A restart: nothing left in memory, on disk or in the cache.
+        a.jobs.clear()
+        chat_store._cache.clear()
+        saved=one.get("/ai/jobs").json()["jobs"]
+        self.assertEqual([(t["id"],t["reply"],t["has_media"]) for t in saved],[(id,"Done",True)])
+        self.assertEqual(one.get("/ai/media/"+id).content,content)
+        self.assertEqual(two.get("/ai/jobs").json()["jobs"],[])
+        self.assertEqual(two.get("/ai/media/"+id).status_code,404)
+        self.assertEqual(two.post("/ai/chats/"+chat+"/delete",json={}).status_code,200)
+        self.assertEqual(len(one.get("/ai/jobs").json()["jobs"]),1)
+        self.assertEqual(one.post("/ai/chats/"+chat+"/delete",json={}).status_code,200)
+        chat_store._cache.clear()
+        self.assertEqual(one.get("/ai/jobs").json()["jobs"],[])
+        self.assertEqual(one.get("/ai/media/"+id).status_code,404)
+        self.assertEqual(list(chat_store._space(owner,space).collection("chunks").stream()),[])
+
     def test_quota_persists(self):
         owner=secrets.randbelow(10**9)+10000000
         a.reserve(owner,"text")

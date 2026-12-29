@@ -120,6 +120,17 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(job["variants"]),3)
         self.assertIsNone(w.media_of({"media":{"type":"image","url":"http://cdn.example/x"}}))
 
+    def test_chat_reply_and_recommendations(self):
+        variants,reply=w.parse_result({"status":"success","published":False,"generation_type":"chat","reply":"Hi! <b>Post or reel?</b>"})
+        self.assertEqual((variants,reply),({},"Hi! bPost or reel?/b"))
+        one={"status":"success","published":False,"generation_type":"content","reply":"Here is your reel.",
+             "content":{"instagram":{"title":"T","caption":"C","hashtags":["x"]}},"recommendations":["Hook in 3 seconds"]}
+        variants,reply=w.parse_result(one)
+        self.assertEqual(list(variants),["instagram"])
+        self.assertEqual(reply,"Here is your reel.\n\nRecommendations:\n• Hook in 3 seconds")
+        with self.assertRaises(w.WorkflowError):
+            w.parse_result({"status":"success","published":False,"generation_type":"chat"})
+
     def test_media_and_invalid_output(self):
         for kind in ("video","image","combined"):
             variants,reply=w.parse_result({"status":"success","published":False,"generation_type":kind})
